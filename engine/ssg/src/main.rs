@@ -13,6 +13,10 @@
 //! Testing hooks: SSG_SHOT=<prefix> saves every viewer scene and exits;
 //! SSG_SHOT_INTRO=<prefix> saves the intro every half second and exits when it ends;
 //! SSG_SHOT_SIGNIN=<prefix> saves the sign-in screen with a typed name and exits;
+//! SSG_SHOT_WALK=<prefix> plays the key script SSG_WALK (e.g. "R60 r40 J20 L60": R/L walk,
+//! r/l run, J jump, U up, D down, W wait; numbers are game frames) in room SSG_WALK_ROOM
+//! ("level,room", 0-based), optionally standing at SSG_WALK_AT ("floor,x"), saving every 6th frame;
+//! SSG_TRACE_STATES=1 prints every player state change;
 //! SSG_SHOT_ROOMS=<prefix> saves every warehouse room of every level and exits;
 //! SSG_PALETTE_LOG=<file.json> records every (picture, palette) pair drawn, written on exit.
 
@@ -20,6 +24,7 @@ mod anim;
 mod assets;
 mod exe;
 mod intro;
+mod player;
 mod players;
 mod screen;
 mod signin;
@@ -116,10 +121,25 @@ async fn main() {
     let mut signin: Option<SignIn> = signin_shot.is_some().then(|| SignIn::new(&mut assets));
     let mut player: Option<String> = None;
     let rooms_shot = std::env::var("SSG_SHOT_ROOMS").ok();
+    let walk_shot = std::env::var("SSG_SHOT_WALK").ok();
+    let walk_script = walk_shot.as_ref().map(|_| std::env::var("SSG_WALK").unwrap_or_else(|_| "R60 r40 J20 L60 D20 U30".into()));
     let mut warehouse: Option<Warehouse> = None;
     if rooms_shot.is_some() {
         intro = None;
         warehouse = Some(Warehouse::new(&mut assets, 0, 0));
+    }
+    if walk_shot.is_some() {
+        intro = None;
+        let (level, room) = std::env::var("SSG_WALK_ROOM")
+            .ok()
+            .and_then(|v| v.split_once(',').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?))))
+            .unwrap_or((0usize, 1usize));
+        let mut wh = Warehouse::new(&mut assets, level, room);
+        wh.spawn_player();
+        if let Some((f, x)) = std::env::var("SSG_WALK_AT").ok().and_then(|v| v.split_once(',').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?)))) {
+            wh.place_player(f, x);
+        }
+        warehouse = Some(wh);
     }
     let (mut frame, mut shot_clock, mut shot_n) = (0u32, 0.0f32, 0u32);
     let mut scene = 0usize;
@@ -181,7 +201,9 @@ async fn main() {
                 Some(Outcome::Start(p)) => {
                     player = Some(p.name);
                     signin = None;
-                    warehouse = Some(Warehouse::new(&mut assets, 0, 1));
+                    let mut wh = Warehouse::new(&mut assets, 0, 1);
+                    wh.spawn_player();
+                    warehouse = Some(wh);
                 }
                 Some(Outcome::Quit) => break,
                 None => {}
@@ -192,26 +214,58 @@ async fn main() {
 
         if let Some(wh) = warehouse.as_mut() {
             let (mut level, mut room) = (wh.level, wh.room);
-            if is_key_pressed(KeyCode::Right) {
+            if is_key_pressed(KeyCode::PageDown) {
                 room += 1;
             }
-            if is_key_pressed(KeyCode::Left) {
+            if is_key_pressed(KeyCode::PageUp) {
                 room = room.saturating_sub(1);
             }
-            if is_key_pressed(KeyCode::Up) {
+            if is_key_pressed(KeyCode::End) {
                 level = (level + 1).min(warehouse::AREA_IDS.len() - 1);
             }
-            if is_key_pressed(KeyCode::Down) {
+            if is_key_pressed(KeyCode::Home) {
                 level = level.saturating_sub(1);
             }
             if (level, room) != (wh.level, wh.room) {
                 wh.set(&mut assets, level, room);
+                if rooms_shot.is_none() {
+                    wh.spawn_player();
+                }
             }
+            let keys = if let Some(script) = &walk_script {
+                script_input(script, frame)
+            } else {
+                player::Input {
+                    left: is_key_down(KeyCode::Left),
+                    right: is_key_down(KeyCode::Right),
+                    up: is_key_down(KeyCode::Up),
+                    down: is_key_down(KeyCode::Down),
+                    run: is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift) || is_key_down(KeyCode::LeftControl),
+                    jump: is_key_down(KeyCode::Space),
+                }
+            };
+            let dt = if walk_script.is_some() { warehouse_step() } else { get_frame_time().min(0.1) as f64 };
+            wh.update(&mut assets, keys, dt);
             wh.draw(&mut assets, &scr);
             let who = player.as_deref().map(|p| format!("{p}  ")).unwrap_or_default();
-            let hud = format!("{who}warehouse level {} room {}/{}  {mode}   <-/-> room, up/down level, V viewer, H HD, Esc quit", wh.level + 1, wh.room, wh.room_count());
+            let at = wh.player.as_ref().map(|p| format!(" x {} y {} state {}", p.x, p.y, p.state)).unwrap_or_default();
+            let hud = format!("{who}level {} room {}/{}{at}  {mode}   arrows walk, Shift run, Space jump, Up door, PgUp/PgDn room, Home/End level, V viewer, Esc quit", wh.level + 1, wh.room, wh.room_count());
             draw_rectangle(0.0, 0.0, screen_width(), 26.0, Color::new(0.0, 0.0, 0.0, 0.6));
             draw_text(&hud, 8.0, 19.0, 22.0, WHITE);
+            if let Some((msg, _)) = &wh.message {
+                let y = screen_height() - 40.0;
+                draw_rectangle(0.0, y - 26.0, screen_width(), 36.0, Color::new(0.0, 0.0, 0.0, 0.7));
+                draw_text(msg, 16.0, y, 28.0, YELLOW);
+            }
+            if let Some(prefix) = &walk_shot {
+                frame += 1;
+                if frame % 6 == 0 {
+                    get_screen_data().export_png(&format!("{prefix}_{:04}.png", frame / 6));
+                }
+                if frame >= walk_frames(walk_script.as_deref().unwrap_or("")) {
+                    break;
+                }
+            }
             if let Some(prefix) = &rooms_shot {
                 frame += 1;
                 if frame % 3 == 0 {
@@ -284,4 +338,47 @@ async fn main() {
             eprintln!("palette log {}: {e}", p.display());
         }
     }
+}
+
+/// One game frame of time, for scripted captures.
+fn warehouse_step() -> f64 {
+    anim::FRAME_SECONDS + 1e-9
+}
+
+fn parse_walk(script: &str) -> Vec<(char, u32)> {
+    script
+        .split_whitespace()
+        .filter_map(|t| {
+            let mut c = t.chars();
+            let k = c.next()?;
+            Some((k, c.as_str().parse().ok()?))
+        })
+        .collect()
+}
+
+fn walk_frames(script: &str) -> u32 {
+    parse_walk(script).iter().map(|&(_, n)| n).sum::<u32>() + 1
+}
+
+/// Keys held at a given game frame of a walk script.
+fn script_input(script: &str, frame: u32) -> player::Input {
+    let mut t = 0;
+    for (k, n) in parse_walk(script) {
+        if frame < t + n {
+            let mut i = player::Input::default();
+            match k {
+                'R' => i.right = true,
+                'L' => i.left = true,
+                'r' => (i.right, i.run) = (true, true),
+                'l' => (i.left, i.run) = (true, true),
+                'J' => i.jump = true,
+                'U' => i.up = true,
+                'D' => i.down = true,
+                _ => {}
+            }
+            return i;
+        }
+        t += n;
+    }
+    player::Input::default()
 }
