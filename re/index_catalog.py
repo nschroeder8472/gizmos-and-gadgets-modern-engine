@@ -49,9 +49,11 @@ def main():
     families = []
     for line in open(IDX / 'resource_loads.tsv', encoding='utf-8').read().splitlines()[1:]:
         site, func, loader, kind, value, detail, ids = (line.split('\t') + [''] * 7)[:7]
-        if kind == 'const' or kind == 'table':
+        if kind in ('const', 'table', 'sound pair', 'range'):
+            note = {'table': f' (table DS:{value})', 'sound pair': ' (sound, per device)',
+                    'range': f' (movie {value} {detail})'}.get(kind, '')
             for i in ids.split():
-                refs[i].append(f'code {func}' + (f' (table DS:{value})' if kind == 'table' else ''))
+                refs[i].append(f'code {func}{note}')
         elif kind == 'base+var' and int(value, 16) < 0x20:
             # a small constant added to an id from a structure, not a family base
             dynamic.append((site, func, loader, f'id+{value}', detail))

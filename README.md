@@ -48,7 +48,7 @@ the working directory for imports.
 | Container and codec | Done: 1898/1898 resources decode |
 | Images (LPX v0/v1) | Done: 502 top-level images plus the images inside groups, 2959 PNGs in all |
 | Palettes | Scene backgrounds are exact (12 pairs from code plus the N+1 rule). Sprites are heuristic in the pipeline; the engine logs the palette each picture is really drawn with (`SSG_PALETTE_LOG`) and `pipeline/hd_variants.py` renders those for upscaling as `<stem>@<hash>.png` |
-| Delta animations (archive 3 `D`) | Done: 202 frames (ending cutscene etc.) |
+| Delta animations (archive 3 `D`) | Done: 202 frames, the movie of Morty winning a race and flying off in his blimp. The extracted PNGs use a stand-in palette |
 | Text (`S T H`) | Extracted |
 | Fonts (`F`, `fnt\x1a`) | Done: fonts 0009 and 000a (1-bit glyphs). The other `F` records in archive 2 are not fonts |
 | `R` | Race track paths: 6-byte records (x, y, flag) |
@@ -181,10 +181,19 @@ status, what refers to it, first text) and `re/index/README.md` (counts per type
 loads not yet resolved, runs of records nothing refers to). The output quotes game text, so
 it is not committed; run both scripts to rebuild it.
 
-First results: 1309 of 1897 records are accounted for. Part definitions name their picture
-(G 0x35-0x2f4) and name text (S records in the same range, e.g. "red paint") by id. Still
-open: the D records 0x3000-0x30c9 (197), 0x114b-0x1156 and most `I` records, and 51 loads
-whose id comes from a register or a structure field.
+Results: 1553 of 1897 records are accounted for. Findings so far:
+
+- Part definitions name their picture (G 0x35-0x2f4) and name text (S records in the same
+  range, e.g. "red paint") by id.
+- Sound loaders (`1cdd:0024`, `012d`, `01e0` and others) add DS:0x5b88 to the id. It is 0 or 1
+  depending on the sound device, so each sound or music record (`x01` groups of `C`/`S` or
+  `M` sub-records) is a pair: id and id + 1.
+- `1473:07d9(first, end, delay, cue table)` plays delta frames first..end-1 as a movie. The
+  only movie is 0x3000-0x30c9, the scene where Morty wins a race and leaves in his blimp
+  (overlay entry `2fcb:0640`: music pair 0x30ca, sound pair 0x108d, delay 0x12, cues at
+  DS:0x236c). It then clears the building's word at DS:0x459c.
+- Still open: D 0x114b-0x1156, most `I` records, hint texts (`H`), and 48 loads whose id
+  comes from a register or a structure field.
 
 ## Animation
 - **Timing**: the PIT is set to 1193182 / 8192 = 145.65 Hz. A game frame is 4 ticks (about 36.4 fps). Seconds are converted with `* 146`.

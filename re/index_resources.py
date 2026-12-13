@@ -18,6 +18,12 @@ DECOMP = ROOT / 're' / 'ssg_flat.c'
 OUT = ROOT / 're' / 'index'
 DGROUP = 0xEA7          # data segment, relative to the load segment
 LOADER = ('14ff', '000d', 0)
+# Sound loaders add DS:0x5b88 (0 or 1, from the sound device) to the id: every sound and
+# music record comes as a pair, id for one device and id + 1 for the other.
+DEVICE_VAR = 'DAT_22fc_5b88'
+# Loaders whose id arguments the decompiler lost; found by reading their machine code.
+# 1473:07d9 (first, end, frame delay, cue table) plays delta frames first..end-1 as a movie.
+RANGE_LOADERS = {('1473', '07d9'): (0, 1)}
 
 def parse_functions():
     """Decompiled functions: name -> (seg, off, params, body)."""
@@ -53,6 +59,8 @@ def split_args(s, start):
         i += 1
     return args, i
 
+PAIRED = set()
+
 def find_wrappers(funcs):
     """Loader name -> index of its resource id argument, by fixpoint over the decompile."""
     loaders = {f'FUN_{LOADER[0]}_{LOADER[1]}': LOADER[2]}
@@ -70,6 +78,10 @@ def find_wrappers(funcs):
                     if idx < len(args):
                         a = re.sub(r'\([a-z0-9_ ]+\)', '', args[idx]).strip()
                         pm = re.fullmatch(r'param_(\d+)', a)
+                        pd = re.fullmatch(r'param_(\d+) \+ ' + DEVICE_VAR, a)
+                        if pd:
+                            PAIRED.add(name)
+                            pm = pd
                         if pm:
                             loaders[name] = int(pm.group(1)) - 1
                             changed = True
@@ -178,6 +190,9 @@ def main():
             ids = []
             if kind == 'const':
                 ids = [val]
+                if lname in PAIRED:
+                    kind = 'sound pair'
+                    ids = [val, val + 1]
             elif kind == 'table':
                 # the table is a run of words in the data segment
                 base = int(how[1:], 16) if how else 0
@@ -193,13 +208,23 @@ def main():
             rows.append(dict(site=f'{p:05x}', func=owner(p), loader=lname, kind=kind,
                              value=(f'{val:#x}' if isinstance(val, int) else ''), how=how,
                              ids=ids))
+    for (seg, off), (a0, a1) in RANGE_LOADERS.items():
+        lname = f'FUN_{seg}_{off}'
+        for p in code.calls(int(seg, 16), int(off, 16)):
+            ins = code.before(p)
+            k0, v0, _ = describe(ins, a0)
+            k1, v1, _ = describe(ins, a1)
+            if k0 == k1 == 'const' and 0 < v1 - v0 <= 0x400:
+                rows.append(dict(site=f'{p:05x}', func=owner(p), loader=lname, kind='range',
+                                 value=f'{v0:#x}', how=f'to {v1:#x} (end excluded)',
+                                 ids=list(range(v0, v1))))
     OUT.mkdir(exist_ok=True)
     with open(OUT / 'resource_loads.tsv', 'w', encoding='utf-8') as f:
         f.write('site\tfunction\tloader\tkind\tvalue\tdetail\tids\n')
         for r in rows:
             f.write('\t'.join([r['site'], r['func'], r['loader'], r['kind'], r['value'], r['how'],
                                ' '.join(f'{i:04x}' for i in r['ids'])]) + '\n')
-    (OUT / 'loaders.json').write_text(json.dumps(loaders, indent=1))
+    (OUT / 'loaders.json').write_text(json.dumps(dict(loaders=loaders, sound_pairs=sorted(PAIRED)), indent=1))
     kinds = defaultdict(int)
     for r in rows:
         kinds[r['kind']] += 1
