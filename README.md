@@ -243,6 +243,28 @@ animation variant, 1-8 are on/off switches, 10 is the incline (group 0x1139 + w1
 The Win32 version keeps most puzzles in code (one switch case per puzzle); field names
 there (reverssg `ssgwin32.exe.c`) are the best guide for the undecoded types.
 
+### Energy puzzle in the engine
+
+`engine/ssg/src/energy.rs` plays the energy puzzle. The engine reads the 28 puzzles from
+the player's own `ssg.exe`: it finds the overlay by its dispatch code
+(`cmp bx, 0x1b; jbe; jmp; shl bx, 1; jmp cs:[bx + table]`) and follows each jump-table
+case, collecting the `mov [addr], imm` stores. The screen layout comes from DS:0x285a-0x2a00:
+click regions, picture and dot positions, the label edge, and the form names. The
+rules follow the Win32 version:
+- The pencil joins a form to a picture once, and the box shows how many lines are left (0x1097 plus digits 0x204f).
+- The eraser removes a line.
+- HINT shows the explanation of each form on the board (the `T` sub-records of 0x1130).
+- Check passes when every line is right and all matches are drawn; the solved text is S 0x2000.
+
+Not reproduced yet:
+- the per-picture check animations and sounds (wrong lines flash, then disappear);
+- the pencil and eraser cursors (a frame marks the tool in use).
+
+Which puzzle type each door leads to is not decoded, so every closed puzzle door opens
+the next energy puzzle. A solved door is switched to the open sprite until the level
+reloads. P opens a puzzle from the warehouse. `SSG_SHOT_PUZZLE` captures a scripted
+session (see `main.rs`).
+
 ## Animation
 - **Timing**: the PIT is set to 1193182 / 8192 = 145.65 Hz. A game frame is 4 ticks (about 36.4 fps). Seconds are converted with `* 146`.
 - **Animation definition** (`A`, also some `S` records), run by `174b:001a`:

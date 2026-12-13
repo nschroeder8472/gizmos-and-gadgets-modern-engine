@@ -98,7 +98,7 @@ impl ViewKind {
 enum Pending {
     Door { room: usize, through_left: bool },
     Hole { room: usize },
-    Puzzle { open: bool },
+    Puzzle { open: bool, door: usize },
     Pipe,
 }
 
@@ -147,6 +147,8 @@ pub struct Warehouse {
     clock: f64,
     /// A notice shown over the room, with the game frames left to show it.
     pub message: Option<(String, u32)>,
+    /// A closed puzzle door the player walked into: (room, static object index).
+    pub puzzle_request: Option<(usize, usize)>,
     chimp_views: Vec<View>,
     banana_views: Vec<View>,
     chimps: Vec<Chimp>,
@@ -260,6 +262,7 @@ impl Warehouse {
             level,
             room,
             area: None,
+            puzzle_request: None,
             palette: assets.base_palette.clone(),
             views,
             player: None,
@@ -404,6 +407,25 @@ impl Warehouse {
 
     pub fn room_count(&self) -> usize {
         self.area.as_ref().map(|a| a.rooms.len()).unwrap_or(0)
+    }
+
+    /// Opens a solved puzzle door: collision flag 0x8 becomes 0x4 and the door shows the
+    /// open picture of its view (closed doors use sprites 829-831 in small rooms and 783-785
+    /// in large ones; the open door is 828 or 782, object kind 9). Kept until the level is
+    /// reloaded.
+    pub fn open_door(&mut self, room: usize, door: usize) {
+        let Some(area) = self.area.as_mut() else { return };
+        let Some(s) = Rc::make_mut(area).rooms.get_mut(room).and_then(|r| r.statics.get_mut(door)) else { return };
+        if s.coll_flags & coll::CLOSED_DOOR == 0 {
+            return;
+        }
+        s.coll_flags = (s.coll_flags & !coll::CLOSED_DOOR) | coll::OPEN_DOOR;
+        s.sprite = ResourceId(match s.sprite.0 {
+            829..=831 => 828,
+            783..=785 => 782,
+            other => other,
+        });
+        s.kind = 9;
     }
 
     fn current(&self) -> Option<&Room> {
@@ -596,15 +618,16 @@ impl Warehouse {
         let floor = p.floor;
         let cx = p.center_x();
         if p.is_standing() && input.up {
-            if let Some(d) = room.statics.iter().find(|s| {
+            if let Some(door) = room.statics.iter().position(|s| {
                 s.coll_flags & (coll::OPEN_DOOR | coll::CLOSED_DOOR) != 0
                     && kind.floor_of_rect(s.coll.y) == floor
                     && (cx - (s.coll.x as i32 + s.coll.w as i32 / 2)).abs() <= DOOR_REACH
             }) {
+                let d = &room.statics[door];
                 let open = d.coll_flags & coll::OPEN_DOOR != 0;
                 p.x = d.coll.x as i32 + d.coll.w as i32 / 2 - p.width() / 2;
                 p.set(if open { st::INTO_OPEN_DOOR } else { st::INTO_CLOSED_DOOR });
-                self.pending = Some(Pending::Puzzle { open });
+                self.pending = Some(Pending::Puzzle { open, door });
             } else if room.statics.iter().any(|s| {
                 s.coll_flags & coll::PIPE != 0
                     && kind.floor_of_rect(s.coll.y) == floor
@@ -760,8 +783,12 @@ impl Warehouse {
                             self.enter_room(assets, room);
                             p.set(if left { st::FALL_IN_L } else { st::FALL_IN_R });
                         }
-                        Some(Pending::Puzzle { open }) => {
-                            self.message = Some(("Puzzles are not implemented yet.".into(), 3 * 36));
+                        Some(Pending::Puzzle { open, door }) => {
+                            // A closed door asks for its puzzle; the player comes back out of
+                            // the door when the puzzle screen closes.
+                            if !open {
+                                self.puzzle_request = Some((self.room, door));
+                            }
                             p.set(if open { st::OUT_OF_OPEN_DOOR } else { st::OUT_OF_CLOSED_DOOR });
                         }
                         Some(Pending::Pipe) => {

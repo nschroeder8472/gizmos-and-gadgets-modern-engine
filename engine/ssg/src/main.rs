@@ -18,10 +18,14 @@
 //! ("area,room", 0-based; areas are building * 5 + level), optionally standing at SSG_WALK_AT ("floor,x"), saving every 6th frame;
 //! SSG_TRACE_STATES=1 prints every player state change;
 //! SSG_SHOT_ROOMS=<prefix> saves every warehouse room of every level and exits;
-//! SSG_PALETTE_LOG=<file.json> records every (picture, palette) pair drawn, written on exit.
+//! SSG_PALETTE_LOG=<file.json> records every (picture, palette) pair drawn, written on exit;
+//! SSG_SHOT_PUZZLE=<prefix> opens energy puzzle SSG_PUZZLE (0-27), plays the clicks in
+//! SSG_CLICKS ("x,y x,y ...", logical coordinates, one every 10 frames) and saves a picture
+//! after each.
 
 mod anim;
 mod assets;
+mod energy;
 mod exe;
 mod intro;
 mod player;
@@ -141,6 +145,19 @@ async fn main() {
         }
         warehouse = Some(wh);
     }
+    let puzzle_shot = std::env::var("SSG_SHOT_PUZZLE").ok();
+    let mut puzzle: Option<(energy::EnergyScreen, Option<(usize, usize)>)> = None;
+    let mut energy_next = 0usize;
+    if puzzle_shot.is_some() {
+        intro = None;
+        let n = std::env::var("SSG_PUZZLE").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+        puzzle = energy::EnergyScreen::new(&mut assets, n).map(|p| (p, None));
+    }
+    let clicks: Vec<Vec2> = std::env::var("SSG_CLICKS")
+        .unwrap_or_default()
+        .split_whitespace()
+        .filter_map(|t| t.split_once(',').and_then(|(a, b)| Some(vec2(a.parse().ok()?, b.parse().ok()?))))
+        .collect();
     let (mut frame, mut shot_clock, mut shot_n) = (0u32, 0.0f32, 0u32);
     let mut scene = 0usize;
     loop {
@@ -212,7 +229,47 @@ async fn main() {
             continue;
         }
 
+        if let Some((pz, door)) = puzzle.as_mut() {
+            if puzzle_shot.is_some() {
+                pz.tick(1.0 / 60.0);
+            } else {
+                pz.update(&assets, &scr, get_frame_time().min(0.1) as f64);
+            }
+            pz.draw(&mut assets, &scr);
+            let hud = format!("energy puzzle {}  {mode}   click dots to draw, Esc leave", pz.number + 1);
+            draw_rectangle(0.0, 0.0, screen_width(), 26.0, Color::new(0.0, 0.0, 0.0, 0.6));
+            draw_text(&hud, 8.0, 19.0, 22.0, WHITE);
+            if let Some(prefix) = &puzzle_shot {
+                frame += 1;
+                if frame % 10 == 0 {
+                    let k = (frame / 10) as usize;
+                    get_screen_data().export_png(&format!("{prefix}_{k:02}.png"));
+                    match clicks.get(k - 1) {
+                        Some(&c) => pz.click(&assets, c),
+                        None => break,
+                    }
+                }
+            }
+            if let Some(out) = pz.outcome {
+                if out == energy::Outcome::Solved {
+                    energy_next += 1;
+                    if let (Some(wh), Some((room, d))) = (warehouse.as_mut(), *door) {
+                        wh.open_door(room, d);
+                    }
+                }
+                puzzle = None;
+            }
+            next_frame().await;
+            continue;
+        }
+
         if let Some(wh) = warehouse.as_mut() {
+            if let Some(door) = wh.puzzle_request.take() {
+                puzzle = energy::EnergyScreen::new(&mut assets, energy_next).map(|p| (p, Some(door)));
+            }
+            if is_key_pressed(KeyCode::P) {
+                puzzle = energy::EnergyScreen::new(&mut assets, energy_next).map(|p| (p, None));
+            }
             let (mut level, mut room) = (wh.level, wh.room);
             if is_key_pressed(KeyCode::PageDown) {
                 room += 1;
@@ -250,7 +307,7 @@ async fn main() {
             wh.draw(&mut assets, &scr);
             let who = player.as_deref().map(|p| format!("{p}  ")).unwrap_or_default();
             let at = wh.player.as_ref().map(|p| format!(" x {} y {} state {}", p.x, p.y, p.state)).unwrap_or_default();
-            let hud = format!("{who}building {} level {} room {}/{}  {}{at}  {mode}   arrows walk, Shift run, Space jump, Ctrl throw, Down pick up, Up door, PgUp/PgDn room, Home/End level, V viewer, Esc quit", wh.level / 5 + 1, wh.level % 5 + 1, wh.room, wh.room_count(), wh.status());
+            let hud = format!("{who}building {} level {} room {}/{}  {}{at}  {mode}   arrows walk, Shift run, Space jump, Ctrl throw, Down pick up, Up door, P puzzle, PgUp/PgDn room, Home/End level, V viewer, Esc quit", wh.level / 5 + 1, wh.level % 5 + 1, wh.room, wh.room_count(), wh.status());
             draw_rectangle(0.0, 0.0, screen_width(), 26.0, Color::new(0.0, 0.0, 0.0, 0.6));
             draw_text(&hud, 8.0, 19.0, 22.0, WHITE);
             if let Some((msg, _)) = &wh.message {
