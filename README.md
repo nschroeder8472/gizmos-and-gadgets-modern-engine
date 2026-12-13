@@ -130,6 +130,23 @@ Which state each key starts is not decoded from the executable yet; it follows t
 list in the Win32 notes. Keys: arrows walk, Shift or Ctrl runs, Space jumps, Down crouches,
 Up enters a puzzle door or the green pipe; Down leaves the tube station; Ctrl or Enter throws a banana (farther while running).
 
+## Chimps and bananas
+
+Levels are the game's 15 areas (three buildings, five levels each); DS:0x9e8 gives each
+area's map. DS:0x1bae holds a far pointer per area to its chimp list (count, then starting
+room of each chimp: 2 chimps in a building's first level up to 10 in its fifth). As in the
+Win32 build, each chimp starts on a random floor at the left or right side; the first three
+levels of a building use chimp frames 103b/103c with scripts 103d/103e, the others
+103f/1040 with 1041/1042. Bananas use frames 1037/1038 and scripts 1035/1036; the player's
+THROW_BANANA command gives the banana's script state and x offset.
+
+Chimps walk, turn at walls, go through side doors and fall through holes into other rooms;
+only chimps in the shown room move. Their random choices (stop, jump, turn) use guessed
+rates: the original's per-state probability tables (Win32 `chimp_rand_behavior_table`)
+are not decoded yet. A chimp touching the player knocks it over (states 48/49), after
+which chimps leave the player alone for six seconds. A banana hitting a chimp makes it sit
+and eat (states 30/31). Not yet: chimps stealing and dropping parts, banana supply.
+
 ## Animation
 - **Timing**: the PIT is set to 1193182 / 8192 = 145.65 Hz. A game frame is 4 ticks (about 36.4 fps). Seconds are converted with `* 146`.
 - **Animation definition** (`A`, also some `S` records), run by `174b:001a`:
