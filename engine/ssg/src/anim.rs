@@ -113,8 +113,23 @@ impl Actor {
                 Op::AddX(d) => (self.base.0, self.step) = (self.base.0 + d, self.step + 1),
                 Op::RandomX(lo, hi) => (self.base.0, self.step) = (rng.range(lo, hi), self.step + 1),
                 Op::RandomY(lo, hi) => (self.base.1, self.step) = (rng.range(lo, hi), self.step + 1),
-                // sound is not implemented yet
-                Op::Sound(..) | Op::StopSound(_) | Op::WaitSound(_) => self.step += 1,
+                // 174b:019b: sound a of the scene group, looped by b's high byte, at b's low
+                // byte as priority
+                Op::Sound(a, b) => {
+                    crate::sound::scene_play(a.max(0) as usize, b >> 8 != 0, b as u8);
+                    self.step += 1;
+                }
+                Op::StopSound(a) => {
+                    crate::sound::scene_stop(a.max(0) as usize);
+                    self.step += 1;
+                }
+                // 174b:01c7 waits for the sound to end; here only this actor waits
+                Op::WaitSound(a) => {
+                    if crate::sound::scene_playing(a.max(0) as usize) {
+                        return;
+                    }
+                    self.step += 1;
+                }
                 Op::Sleep(s) => {
                     self.countdown += s as i32 * TICKS_PER_SECOND as i32;
                     self.hidden = true;

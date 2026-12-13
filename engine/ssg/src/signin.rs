@@ -44,6 +44,9 @@ pub enum Outcome {
     Quit,
 }
 
+/// The key click (x01 0x102f).
+const CLICK_SOUNDS: u16 = 0x102f;
+
 pub struct SignIn {
     roster: Roster,
     selected: Option<usize>,
@@ -82,6 +85,9 @@ impl SignIn {
         if s.roster.players.is_empty() {
             s.new_player();
         }
+        // 2caa:1382: the key click group and the title music with its first mute list
+        crate::sound::set_scene(Some(crate::sound::Group::load(assets, CLICK_SOUNDS)));
+        crate::sound::menu_music(assets);
         s
     }
 
@@ -152,6 +158,8 @@ impl SignIn {
         }
         self.roster.players[i].name = candidate;
         self.resort_typing();
+        // 2caa:082e: a click for every character taken
+        crate::sound::scene_play(0, false, 1);
     }
 
     /// Types a string as if from the keyboard (used by the screenshot test hook).
@@ -309,6 +317,15 @@ impl SignIn {
                     scr.draw(&s, b.rect.point());
                 }
             }
+        }
+    }
+}
+
+impl Drop for SignIn {
+    /// `2caa:13f6` lets go of the key click.
+    fn drop(&mut self) {
+        if crate::sound::scene_id() == Some(CLICK_SOUNDS) {
+            crate::sound::set_scene(None);
         }
     }
 }

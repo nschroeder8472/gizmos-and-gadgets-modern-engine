@@ -144,7 +144,12 @@ enum Phase {
     FadingOut(f32),
 }
 
+/// The intro's sounds (x01 0x1022) and music (x01 0x1020), loaded by `2c11:0913`.
+const SOUNDS: u16 = 0x1022;
+const MUSIC: u16 = 0x1020;
+
 pub struct Intro {
+    music: crate::sound::Music,
     part: usize,
     director: Option<Director>,
     background: Option<PicRef>,
@@ -174,7 +179,11 @@ fn lerp(a: &Palette, b: &Palette, t: f32) -> Palette {
 
 impl Intro {
     pub fn new(assets: &mut Assets) -> Self {
+        crate::sound::set_scene(Some(crate::sound::Group::load(assets, SOUNDS)));
+        let music = crate::sound::Music::load(assets, MUSIC);
+        music.play(true);
         let mut intro = Intro {
+            music,
             part: 0,
             director: None,
             background: None,
@@ -198,6 +207,14 @@ impl Intro {
             self.done = true;
             return;
         };
+        // 2c11:043f plays a sound with each of the two title pictures; 2c11:05cf stops the
+        // intro's sounds when it ends
+        match self.part {
+            1 => crate::sound::scene_play(0xc, false, 4),
+            2 => crate::sound::scene_play(0xd, false, 4),
+            4 => crate::sound::scene_stop_all(),
+            _ => {}
+        }
         let previous = self.palette.clone();
         if let Some(bg) = p.background {
             self.background = Some(PicRef::top(bg));
@@ -389,5 +406,15 @@ impl Intro {
 
     pub fn part(&self) -> usize {
         self.part
+    }
+}
+
+impl Drop for Intro {
+    /// `2c11:0913` lets go of the intro's sounds and music.
+    fn drop(&mut self) {
+        self.music.stop();
+        if crate::sound::scene_id() == Some(SOUNDS) {
+            crate::sound::set_scene(None);
+        }
     }
 }

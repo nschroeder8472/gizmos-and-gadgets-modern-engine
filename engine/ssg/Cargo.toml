@@ -7,4 +7,5 @@ description = "Super Solvers: Gizmos & Gadgets engine reimplementation with HD a
 [dependencies]
 tlc = { path = "../tlc" }
 oplon = "1.0"
-macroquad = { version = "0.4", features = ["audio"] }
+macroquad = "0.4"
+cpal = "0.18.2"

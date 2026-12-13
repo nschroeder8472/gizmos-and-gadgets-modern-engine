@@ -19,8 +19,8 @@
 //! SSG_TRACE_STATES=1 prints every player state change;
 //! SSG_SHOT_ROOMS=<prefix> saves every warehouse room of every level and exits;
 //! SSG_PALETTE_LOG=<file.json> records every (picture, palette) pair drawn, written on exit;
-//! SSG_SOUND_WAV=<dir> writes every puzzle sound as a WAV file and exits; SSG_SOUND_LOG=1 prints
-//! each sound as it starts; SSG_MUTE=1 turns sound off (captures are silent unless SSG_SOUND=1);
+//! SSG_SOUND_WAV=<dir> writes every sound and each piece of music as WAV files and exits;
+//! SSG_SOUND_LOG=1 prints each sound and piece of music as it starts; SSG_MUTE=1 turns sound off (captures are silent unless SSG_SOUND=1);
 //! SSG_SHOT_PUZZLE=<prefix> opens puzzle SSG_PUZZLE (0-based) of type SSG_PUZZLE_TYPE
 //! (a type name such as gear or "simple machines", default energy), plays the inputs in
 //! SSG_CLICKS (logical coordinates, one every 10 frames: "x,y" click, "x,y>x2,y2" drag,
@@ -130,7 +130,7 @@ async fn main() {
     };
 
     if let Ok(dir) = std::env::var("SSG_SOUND_WAV") {
-        sound::dump_puzzle_sounds(&assets, std::path::Path::new(&dir));
+        sound::dump_sounds(&assets, std::path::Path::new(&dir));
         return;
     }
     let quiet = std::env::vars().any(|(k, _)| k.starts_with("SSG_SHOT")) || std::env::var_os("SSG_MUTE").is_some();
@@ -161,6 +161,7 @@ async fn main() {
             .unwrap_or((0usize, 1usize));
         let mut wh = Warehouse::new(&mut assets, level, room);
         wh.spawn_player();
+        wh.start_music(&assets);
         if let Some((f, x)) = std::env::var("SSG_WALK_AT").ok().and_then(|v| v.split_once(',').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?)))) {
             wh.place_player(f, x);
         }
@@ -190,6 +191,7 @@ async fn main() {
     let (mut frame, mut shot_clock, mut shot_n) = (0u32, 0.0f32, 0u32);
     let mut scene = 0usize;
     loop {
+        sound::update(get_frame_time() as f64);
         if is_key_pressed(KeyCode::H) && assets.has_hd() {
             assets.use_hd = !assets.use_hd;
         }
@@ -249,6 +251,7 @@ async fn main() {
                     signin = None;
                     let mut wh = Warehouse::new(&mut assets, 0, 1);
                     wh.spawn_player();
+                    wh.start_music(&assets);
                     warehouse = Some(wh);
                 }
                 Some(Outcome::Quit) => break,
@@ -290,6 +293,9 @@ async fn main() {
                     }
                 }
                 puzzle = None;
+                if let Some(wh) = warehouse.as_mut() {
+                    wh.resume_music(&assets);
+                }
             }
             next_frame().await;
             continue;
@@ -300,6 +306,9 @@ async fn main() {
             if let Some(door) = request {
                 if let Some((t, n)) = book.choose(&mut puzzle_rng, playable) {
                     puzzle = puzzle_screen::PuzzleScreen::new(&mut assets, t, n).map(|p| (p, door));
+                    if puzzle.is_some() {
+                        wh.pause_music();
+                    }
                 }
             }
             let (mut level, mut room) = (wh.level, wh.room);
@@ -319,6 +328,7 @@ async fn main() {
                 wh.set(&mut assets, level, room);
                 if rooms_shot.is_none() {
                     wh.spawn_player();
+                    wh.start_music(&assets);
                 }
             }
             let keys = if let Some(script) = &walk_script {

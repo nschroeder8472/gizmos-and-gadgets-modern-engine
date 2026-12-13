@@ -1,98 +1,455 @@
-//! Sound effects: BMF records played through an emulated OPL2 (`oplon`), as on a Sound
-//! Blaster.
+//! Sound and music: BMF records played through a port of the game's AdLib driver
+//! (`tlc::bmf::Driver`) and an emulated OPL2 (`oplon`), as on a Sound Blaster.
 //!
-//! Each puzzle loads one x01 group of sounds (`3924:0000`: the id plus DS:0x5b88, which is 1
-//! for FM cards) and plays them by index with a priority (`3924:00ae`), loops one
-//! (`00cb`), stops one (`00e8`), changes section 0's transpose (`0124`) or waits for one to
-//! end (`005b`). Here each sound is rendered once, through the driver port in
-//! `tlc::bmf` and a chip of its own, into a WAV that macroquad plays.
+//! As in the original every sound shares one chip, so the driver's channel priorities
+//! work as they did: music plays at priority 0, the game's sounds above it, and a channel
+//! a sound takes returns to the music when the sound ends. The chip runs on the audio
+//! thread (`cpal`), driven by the driver's 72.8 Hz tick. Without an audio device (tests,
+//! captures) the driver still runs, on the game's clock, so sounds end when they should.
 //!
-//! The driver shares one chip between sounds: a sound that starts takes the OPL channels
-//! it uses from sounds of lower priority, and is silent where a sound of the same or
-//! higher priority holds them. Here a sound replaces the sounds of lower priority that
-//! share a channel with it, and does not play when one of the same or higher priority
-//! holds every channel it needs. A sound started again starts over.
+//! The game loads sounds in three ways, each record id plus DS:0x5b88, which is 1 for FM
+//! cards:
+//! - `1cdd:012d` and `3924:0000`: an x01 group of sounds, played by index ([`Group`]);
+//! - `1cdd:0024`: a piece of music, an x01 group of settings followed by the record
+//!   ([`Music`]);
+//! - `1cdd:01e0`: one sound.
+//!
+//! The current screen's group is the *scene* group (DS:0x34f4): animation and entity
+//! scripts play its sounds by index (`1cdd:03c9`, priority + 0x3f).
 
-use std::cell::Cell;
-use std::collections::HashMap;
-use std::task::{Context, Poll, Waker};
+use std::cell::{Cell, RefCell};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, LazyLock, Mutex};
 
-use macroquad::audio::{load_sound_from_bytes, play_sound, stop_sound, PlaySoundParams, Sound};
-use tlc::bmf::{init_opl, Bmf, OplWrite, Player, TICK_HZ};
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use tlc::bmf::{init_opl, Action, Bmf, Callback, Driver, Handle, OplWrite, TICK_HZ};
 use tlc::ResourceId;
 
 use crate::assets::Assets;
 
-/// Output sample rate (macroquad mixes at 44100 Hz).
-const RATE: u32 = 44_100;
-/// Longest release tail kept after a sound's last event, in seconds.
+/// Sample rate of WAV dumps.
+const WAV_RATE: u32 = 44_100;
+/// Longest release tail kept after a dumped sound's last event, in seconds.
 const TAIL: f64 = 2.0;
 /// OPL output is about ±4084 per operator; this keeps a few voices inside 16 bits.
 const GAIN: i32 = 2;
-/// Channels the driver plays on the OPL.
-const CHANNELS: usize = 11;
+/// `1cdd:03c9` adds this to the priority the game asks for.
+const SCENE_PRIORITY: u8 = 0x3f;
 
-thread_local! {
-    static ENABLED: Cell<bool> = const { Cell::new(false) };
-    static LOG: Cell<bool> = const { Cell::new(false) };
-}
-
-/// Turns playback on (after the window is up); until then sounds are silent, as in tests.
-pub fn enable(on: bool) {
-    ENABLED.with(|e| e.set(on));
-    LOG.with(|l| l.set(std::env::var_os("SSG_SOUND_LOG").is_some()));
-}
-
-fn enabled() -> bool {
-    ENABLED.with(|e| e.get())
-}
-
-struct Chip(oplon::Opl2);
+struct Chip(Option<oplon::Opl2>);
 
 impl OplWrite for Chip {
     fn write(&mut self, reg: u8, val: u8) {
-        self.0.write_reg(reg, val);
+        if let Some(c) = self.0.as_mut() {
+            c.write_reg(reg, val);
+        }
     }
 }
 
-/// A sound rendered to 16-bit mono samples, and how long the driver keeps its channels
-/// (until its last event) in seconds.
+impl Chip {
+    fn sample(&mut self) -> i16 {
+        let Some(c) = self.0.as_mut() else { return 0 };
+        let (l, _) = c.render_frame();
+        (l * GAIN).clamp(i16::MIN as i32, i16::MAX as i32) as i16
+    }
+}
+
+/// The driver and the chip it plays on.
+struct Core {
+    driver: Driver,
+    chip: Chip,
+    /// Output samples per driver tick, and samples left until the next tick.
+    per_tick: f64,
+    due: f64,
+    /// Ticks owed on the game's clock (no audio device).
+    owed: f64,
+}
+
+impl Core {
+    fn next_sample(&mut self) -> i16 {
+        self.due -= 1.0;
+        while self.due <= 0.0 {
+            self.driver.tick(&mut self.chip);
+            self.due += self.per_tick;
+        }
+        self.chip.sample()
+    }
+}
+
+/// An audio device is open: it drives the driver.
+static STREAMING: AtomicBool = AtomicBool::new(false);
+
+static CORE: LazyLock<Mutex<Core>> =
+    LazyLock::new(|| Mutex::new(Core { driver: Driver::new(), chip: Chip(None), per_tick: 1.0, due: 0.0, owed: 0.0 }));
+
+fn with<R>(f: impl FnOnce(&mut Driver, &mut Chip) -> R) -> R {
+    let mut core = CORE.lock().unwrap_or_else(|e| e.into_inner());
+    let Core { driver, chip, .. } = &mut *core;
+    f(driver, chip)
+}
+
+thread_local! {
+    static LOG: Cell<bool> = const { Cell::new(false) };
+    static SCENE: RefCell<Option<Group>> = const { RefCell::new(None) };
+    static MENU_MUSIC: RefCell<Option<Music>> = const { RefCell::new(None) };
+}
+
+fn log(what: impl FnOnce() -> String) {
+    if LOG.try_with(|l| l.get()).unwrap_or(false) {
+        eprintln!("{}", what());
+    }
+}
+
+/// Opens the audio device when `on` (after the window is up); otherwise the driver runs
+/// silently on the game's clock.
+pub fn enable(on: bool) {
+    LOG.with(|l| l.set(std::env::var_os("SSG_SOUND_LOG").is_some()));
+    if !on || STREAMING.load(Ordering::Relaxed) {
+        return;
+    }
+    match open_stream() {
+        Ok(stream) => {
+            // the stream plays until the process ends
+            std::mem::forget(stream);
+            STREAMING.store(true, Ordering::Relaxed);
+        }
+        Err(e) => eprintln!("no sound: {e}"),
+    }
+}
+
+fn open_stream() -> Result<cpal::Stream, String> {
+    let device = cpal::default_host().default_output_device().ok_or("no output device")?;
+    let config = device.default_output_config().map_err(|e| e.to_string())?;
+    let format = config.sample_format();
+    let config: cpal::StreamConfig = config.into();
+    let rate = config.sample_rate;
+    {
+        let mut core = CORE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut chip = Chip(Some(oplon::Opl2::new(rate)));
+        init_opl(&mut chip);
+        core.chip = chip;
+        core.per_tick = rate as f64 / TICK_HZ;
+        core.due = core.per_tick;
+    }
+    let channels = config.channels as usize;
+    let err = |e: cpal::Error| eprintln!("sound: {e}");
+    let stream = match format {
+        cpal::SampleFormat::F32 => device.build_output_stream(
+            config,
+            move |data: &mut [f32], _: &cpal::OutputCallbackInfo| fill(data, channels, |s| s as f32 / 32768.0),
+            err,
+            None,
+        ),
+        cpal::SampleFormat::I16 => device.build_output_stream(
+            config,
+            move |data: &mut [i16], _: &cpal::OutputCallbackInfo| fill(data, channels, |s| s),
+            err,
+            None,
+        ),
+        cpal::SampleFormat::U16 => device.build_output_stream(
+            config,
+            move |data: &mut [u16], _: &cpal::OutputCallbackInfo| fill(data, channels, |s| (s as i32 + 32768) as u16),
+            err,
+            None,
+        ),
+        f => return Err(format!("sample format {f} is not supported")),
+    }
+    .map_err(|e| e.to_string())?;
+    stream.play().map_err(|e| e.to_string())?;
+    Ok(stream)
+}
+
+fn fill<T: Copy>(data: &mut [T], channels: usize, convert: impl Fn(i16) -> T) {
+    let mut core = CORE.lock().unwrap_or_else(|e| e.into_inner());
+    for frame in data.chunks_mut(channels.max(1)) {
+        let s = convert(core.next_sample());
+        frame.fill(s);
+    }
+}
+
+/// Runs the driver on the game's clock when there is no audio device.
+pub fn update(dt: f64) {
+    if STREAMING.load(Ordering::Relaxed) {
+        return;
+    }
+    let mut core = CORE.lock().unwrap_or_else(|e| e.into_inner());
+    core.owed += dt.min(0.25) * TICK_HZ;
+    while core.owed >= 1.0 {
+        core.owed -= 1.0;
+        let Core { driver, chip, .. } = &mut *core;
+        driver.tick(chip);
+    }
+}
+
+/// The FM records of an x01 group (`id + 1`), one per sub-record.
+fn group_records(assets: &Assets, id: u16) -> Vec<(u8, Vec<u8>)> {
+    assets
+        .res
+        .get(ResourceId(id + 1))
+        .and_then(|r| r.group())
+        .map(|subs| subs.into_iter().map(|s| (s.kind, s.data.to_vec())).collect())
+        .unwrap_or_default()
+}
+
+/// The FM records of a sound group.
+pub fn load_group(assets: &Assets, id: u16) -> Vec<Option<Bmf>> {
+    group_records(assets, id).iter().map(|(_, d)| Bmf::parse(d).ok()).collect()
+}
+
+/// A group of sounds played by index (`1cdd:012d`, `3924:0000`).
+pub struct Group {
+    pub id: u16,
+    handles: Vec<Option<Handle>>,
+}
+
+impl Group {
+    pub fn load(assets: &Assets, id: u16) -> Self {
+        let bmfs = load_group(assets, id);
+        let handles = with(|d, _| bmfs.into_iter().map(|b| b.map(|b| d.load(Arc::new(b)))).collect());
+        Group { id, handles }
+    }
+
+    fn handle(&self, index: usize) -> Option<Handle> {
+        self.handles.get(index).copied().flatten()
+    }
+
+    /// `1bb4:10c1` through `3924:00ae` / `00cb` (the priority as given) or `1cdd:03c9`
+    /// (the caller adds 0x3f).
+    pub fn play(&self, index: usize, priority: u8, looping: bool) {
+        log(|| format!("sound {:04x}[{index}] priority {priority}{}", self.id, if looping { " looped" } else { "" }));
+        if let Some(h) = self.handle(index) {
+            with(|d, c| d.play(h, 0, priority, looping, c));
+        }
+    }
+
+    pub fn stop(&self, index: usize) {
+        if let Some(h) = self.handle(index) {
+            with(|d, c| d.stop(h, c));
+        }
+    }
+
+    /// `3924:00fc`, `1cdd:0521`.
+    pub fn stop_all(&self) {
+        with(|d, c| self.handles.iter().flatten().for_each(|&h| d.stop(h, c)));
+    }
+
+    pub fn playing(&self, index: usize) -> bool {
+        self.handle(index).is_some_and(|h| with(|d, _| d.playing(h)))
+    }
+
+    /// `3924:0124`: section 0's transpose.
+    pub fn set_transpose(&self, index: usize, value: u8) {
+        if let Some(h) = self.handle(index) {
+            with(|d, _| d.set_transpose(h, 0, value));
+        }
+    }
+}
+
+impl Drop for Group {
+    /// Loops stop with the screen; a sound already started plays out.
+    fn drop(&mut self) {
+        with(|d, c| self.handles.iter().flatten().for_each(|&h| d.release(h, c)));
+    }
+}
+
+/// A piece of music (`1cdd:0024`): settings records, an empty record, then the BMF.
+/// Settings start with their type: 1 a list of channels to mute (`1cdd:0423` picks the
+/// n-th), 3 the priority (`1cdd:031a`, else 0), 4 a callback period (the word at +2).
+pub struct Music {
+    pub id: u16,
+    handle: Option<Handle>,
+    mutes: Vec<Vec<u8>>,
+    priority: u8,
+    /// The period of the type-4 record, read as the original reads it.
+    pub period: Option<u16>,
+}
+
+impl Music {
+    pub fn load(assets: &Assets, id: u16) -> Self {
+        let recs = group_records(assets, id);
+        let mut music = Music { id, handle: None, mutes: Vec::new(), priority: 0, period: None };
+        let mut i = 0;
+        while let Some((_, data)) = recs.get(i) {
+            // a byte past the record's end is the next record's header (its kind letter)
+            let next = recs.get(i + 1).map_or(0, |r| r.0);
+            let at = |k: usize| data.get(k).copied().unwrap_or(if k == data.len() { next } else { 0 });
+            match at(0) {
+                0 => break,
+                1 => music.mutes.push(data[1..].iter().copied().take_while(|&c| c != 0xff).collect()),
+                3 => music.priority = at(1),
+                4 => music.period = Some(at(2) as u16 | (at(3) as u16) << 8),
+                _ => {}
+            }
+            i += 1;
+        }
+        if let Some(bmf) = music_record(assets, id) {
+            music.handle = Some(with(|d, _| d.load(Arc::new(bmf))));
+        }
+        music
+    }
+
+    pub fn playing(&self) -> bool {
+        self.handle.is_some_and(|h| with(|d, _| d.playing(h)))
+    }
+
+    /// `1cdd:031a`: starts the music unless it is playing.
+    pub fn play(&self, looping: bool) {
+        let Some(h) = self.handle else { return };
+        if !self.playing() {
+            log(|| format!("music {:04x}", self.id));
+            with(|d, c| d.play(h, 0, self.priority, looping, c));
+        }
+    }
+
+    /// `1cdd:03ef`.
+    pub fn stop(&self) {
+        if let Some(h) = self.handle {
+            with(|d, c| d.stop(h, c));
+        }
+    }
+
+    /// The `n`-th mute list (1 is the first; 0 unmutes every channel).
+    pub fn mute_list(&self, n: usize) -> Vec<u8> {
+        n.checked_sub(1).and_then(|k| self.mutes.get(k)).cloned().unwrap_or_default()
+    }
+
+    /// `1cdd:0423`.
+    pub fn layers(&self, n: usize) {
+        if let Some(h) = self.handle {
+            let list = self.mute_list(n);
+            with(|d, c| d.mutes(h, &list, c));
+        }
+    }
+
+    /// `1cdd:04ef`.
+    pub fn mute(&self, ch: usize) {
+        if let Some(h) = self.handle {
+            with(|d, c| d.mute(h, ch, c));
+        }
+    }
+
+    /// `1cdd:0508`.
+    pub fn unmute(&self, ch: usize) {
+        if let Some(h) = self.handle {
+            with(|d, _| d.unmute(h, ch));
+        }
+    }
+
+    /// `1bb4:0d26`.
+    pub fn set_transpose(&self, section: u8, value: u8) {
+        if let Some(h) = self.handle {
+            with(|d, _| d.set_transpose(h, section, value));
+        }
+    }
+
+    /// `1bb4:0be5`.
+    pub fn set_callback(&self, period: u16, callback: Callback) {
+        if let Some(h) = self.handle {
+            with(|d, _| d.set_callback(h, period, callback));
+        }
+    }
+}
+
+impl Drop for Music {
+    /// `1cdd:0237`.
+    fn drop(&mut self) {
+        if let Some(h) = self.handle {
+            with(|d, c| d.unload(h, c));
+        }
+    }
+}
+
+/// Makes `group` the scene group (DS:0x34f4), letting go of the last one.
+pub fn set_scene(group: Option<Group>) {
+    // the scene can already be gone when the program ends
+    let old = SCENE.try_with(|s| std::mem::replace(&mut *s.borrow_mut(), group)).ok().flatten();
+    drop(old);
+}
+
+/// The scene group's id.
+pub fn scene_id() -> Option<u16> {
+    SCENE.try_with(|s| s.borrow().as_ref().map(|g| g.id)).ok().flatten()
+}
+
+/// `1cdd:03c9`: plays sound `index` of the scene group.
+pub fn scene_play(index: usize, looping: bool, priority: u8) {
+    SCENE.with(|s| {
+        if let Some(g) = s.borrow().as_ref() {
+            g.play(index, priority.saturating_add(SCENE_PRIORITY), looping);
+        }
+    });
+}
+
+/// `1cdd:0409`.
+pub fn scene_stop(index: usize) {
+    SCENE.with(|s| s.borrow().as_ref().map(|g| g.stop(index)));
+}
+
+/// `1cdd:056d`.
+pub fn scene_playing(index: usize) -> bool {
+    SCENE.with(|s| s.borrow().as_ref().is_some_and(|g| g.playing(index)))
+}
+
+/// `1cdd:0521`.
+pub fn scene_stop_all() {
+    SCENE.with(|s| s.borrow().as_ref().map(|g| g.stop_all()));
+}
+
+/// The title and sign-in music (x01 0x1020, DS:0x98): the sign-in screen starts it with
+/// its first mute list (`2caa:1382`); it plays until a building is entered (`12e0:0820`).
+pub fn menu_music(assets: &Assets) {
+    MENU_MUSIC.with(|m| {
+        let mut m = m.borrow_mut();
+        let music = m.get_or_insert_with(|| Music::load(assets, 0x1020));
+        music.play(true);
+        music.layers(1);
+    });
+}
+
+pub fn stop_menu_music() {
+    let old = MENU_MUSIC.try_with(|m| m.borrow_mut().take()).ok().flatten();
+    drop(old);
+}
+
+/// Renders `bmf` (one pass of a loop) to 16-bit mono at 44100 Hz, with the time the
+/// driver keeps it playing.
 pub struct Rendered {
     pub samples: Vec<i16>,
+    /// Checked by the tests.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub busy: f64,
 }
 
-/// Plays `section` of `bmf` once (or one pass of a loop) and renders it.
 pub fn render(bmf: &Bmf, transpose: Option<u8>, looping: bool) -> Rendered {
-    let mut chip = Chip(oplon::Opl2::new(RATE));
+    let mut chip = Chip(Some(oplon::Opl2::new(WAV_RATE)));
     init_opl(&mut chip);
-    let mut player = Player::new(bmf, 0, false, transpose);
-    let per_tick = RATE as f64 / TICK_HZ;
+    let mut d = Driver::new();
+    let h = d.load(Arc::new(bmf.clone()));
+    if let Some(t) = transpose {
+        d.set_transpose(h, 0, t);
+    }
+    d.play(h, 0, 0, false, &mut chip);
+    let per_tick = WAV_RATE as f64 / TICK_HZ;
     let mut samples = Vec::new();
     let mut due = 0.0;
     let mut ticks = 0u32;
     // at most a minute of events
-    while !player.finished() && ticks < 60 * 73 {
-        player.tick(&mut chip);
+    while d.playing(h) && ticks < 60 * 73 {
+        d.tick(&mut chip);
         ticks += 1;
         due += per_tick;
         while (samples.len() as f64) < due {
-            samples.push(sample(&mut chip));
+            samples.push(chip.sample());
         }
     }
-    let busy = samples.len() as f64 / RATE as f64;
+    let busy = samples.len() as f64 / WAV_RATE as f64;
     if !looping {
-        let end = samples.len() + (TAIL * RATE as f64) as usize;
-        while samples.len() < end && chip.0.any_active() {
-            samples.push(sample(&mut chip));
+        let end = samples.len() + (TAIL * WAV_RATE as f64) as usize;
+        while samples.len() < end && chip.0.as_ref().is_some_and(|c| c.any_active()) {
+            samples.push(chip.sample());
         }
     }
     Rendered { samples, busy }
-}
-
-fn sample(chip: &mut Chip) -> i16 {
-    let (l, _) = chip.0.render_frame();
-    (l * GAIN).clamp(i16::MIN as i32, i16::MAX as i32) as i16
 }
 
 /// 16-bit mono PCM in a WAV container.
@@ -105,8 +462,8 @@ pub fn wav(samples: &[i16]) -> Vec<u8> {
     w.extend_from_slice(&16u32.to_le_bytes());
     w.extend_from_slice(&1u16.to_le_bytes());
     w.extend_from_slice(&1u16.to_le_bytes());
-    w.extend_from_slice(&RATE.to_le_bytes());
-    w.extend_from_slice(&(RATE * 2).to_le_bytes());
+    w.extend_from_slice(&WAV_RATE.to_le_bytes());
+    w.extend_from_slice(&(WAV_RATE * 2).to_le_bytes());
     w.extend_from_slice(&2u16.to_le_bytes());
     w.extend_from_slice(&16u16.to_le_bytes());
     w.extend_from_slice(b"data");
@@ -117,33 +474,32 @@ pub fn wav(samples: &[i16]) -> Vec<u8> {
     w
 }
 
-/// Runs a future that is ready at once (macroquad's sound loading is, off the web).
-fn now<T>(f: impl std::future::Future<Output = T>) -> Option<T> {
-    let mut f = std::pin::pin!(f);
-    match f.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
-        Poll::Ready(v) => Some(v),
-        Poll::Pending => None,
-    }
-}
-
-/// The FM records of a sound group (`id + 1`).
-pub fn load_group(assets: &Assets, id: u16) -> Vec<Option<Bmf>> {
-    assets
-        .res
-        .get(ResourceId(id + 1))
-        .and_then(|r| r.group())
-        .map(|subs| subs.iter().map(|s| Bmf::parse(&s.data).ok()).collect())
-        .unwrap_or_default()
-}
-
 /// The sound groups of the puzzles, by DOS module: balance, gear, simple machines and
 /// jigsaw, electricity, force, magnet, energy.
 pub const PUZZLE_GROUPS: [u16; 7] = [0x11c6, 0x11c8, 0x11ca, 0x11cc, 0x11ce, 0x11d0, 0x11d2];
+/// The other sound groups: global, intro, sign-in, warehouse rooms, tube station.
+pub const OTHER_GROUPS: [u16; 5] = [0x105b, 0x1022, 0x102f, 0x1039, 0x29];
 
-/// Writes `<group>_<index>.wav` for every puzzle sound.
-pub fn dump_puzzle_sounds(assets: &Assets, dir: &std::path::Path) {
+/// The pieces of music: title, tube station, the three buildings, Morty's race movie.
+pub const MUSIC: [u16; 6] = [0x1020, 0x27, 0x35f, 0x361, 0x363, 0x30ca];
+
+/// The BMF record of a piece of music: the record after the first empty settings record.
+pub fn music_record(assets: &Assets, id: u16) -> Option<Bmf> {
+    let recs = group_records(assets, id);
+    let end = recs.iter().position(|(_, d)| d.first() == Some(&0))?;
+    recs.get(end + 1).and_then(|(_, d)| Bmf::parse(d).ok())
+}
+
+/// Writes `<group>_<index>.wav` for every puzzle and screen sound, and one pass of each
+/// piece of music as `music_<id>.wav`.
+pub fn dump_sounds(assets: &Assets, dir: &std::path::Path) {
     let _ = std::fs::create_dir_all(dir);
-    for group in PUZZLE_GROUPS {
+    for id in MUSIC {
+        if let Some(b) = music_record(assets, id) {
+            let _ = std::fs::write(dir.join(format!("music_{id:04x}.wav")), wav(&render(&b, None, true).samples));
+        }
+    }
+    for group in PUZZLE_GROUPS.into_iter().chain(OTHER_GROUPS) {
         for (i, b) in load_group(assets, group).iter().enumerate() {
             if let Some(b) = b {
                 let _ = std::fs::write(dir.join(format!("{group:04x}_{i:02}.wav")), wav(&render(b, None, false).samples));
@@ -152,145 +508,46 @@ pub fn dump_puzzle_sounds(assets: &Assets, dir: &std::path::Path) {
     }
 }
 
-struct Playing {
-    index: usize,
-    sound: Sound,
-    priority: u8,
-    channels: u16,
-    started: f64,
-    busy: f64,
-    looping: bool,
-}
-
-/// One puzzle's sounds.
+/// One puzzle's sounds (`3924`): played by index at the priority given.
 pub struct Sounds {
-    group: u16,
-    bmfs: Vec<Option<Bmf>>,
-    transpose: HashMap<usize, u8>,
-    cache: HashMap<(usize, Option<u8>, bool), (Sound, f64)>,
-    playing: Vec<Playing>,
-    clock: f64,
+    group: Group,
 }
 
 impl Sounds {
     pub fn new(assets: &Assets, group: u16) -> Self {
-        Sounds {
-            group,
-            bmfs: load_group(assets, group),
-            transpose: HashMap::new(),
-            cache: HashMap::new(),
-            playing: Vec::new(),
-            clock: 0.0,
-        }
+        Sounds { group: Group::load(assets, group) }
     }
 
-    /// Moves the clock that tells when sounds end.
-    pub fn tick(&mut self, dt: f64) {
-        self.clock += dt;
-        let now = self.clock;
-        self.playing.retain(|p| p.looping || now - p.started < p.busy);
-    }
-
-    fn channels(&self, index: usize) -> u16 {
-        self.bmfs
-            .get(index)
-            .and_then(|b| b.as_ref())
-            .map_or(0, |b| (0..CHANNELS).filter(|&c| b.uses_channel(c)).fold(0, |m, c| m | 1 << c))
-    }
+    pub fn tick(&mut self, _dt: f64) {}
 
     /// `3924:00ae`: plays sound `index` once.
     pub fn play(&mut self, index: usize, priority: u8) {
-        self.start(index, priority, false);
+        self.group.play(index, priority, false);
     }
 
     /// `3924:00cb`: plays sound `index` over and over.
     pub fn play_looped(&mut self, index: usize, priority: u8) {
-        self.start(index, priority, true);
+        self.group.play(index, priority, true);
     }
 
     /// `3924:00e8`.
     pub fn stop(&mut self, index: usize) {
-        self.playing.retain(|p| {
-            if p.index == index {
-                stop_sound(&p.sound);
-            }
-            p.index != index
-        });
+        self.group.stop(index);
     }
 
     /// `3924:00fc`.
     pub fn stop_all(&mut self) {
-        for p in self.playing.drain(..) {
-            stop_sound(&p.sound);
-        }
+        self.group.stop_all();
     }
 
     /// `3924:0124`: section 0's transpose for later plays of `index`.
     pub fn set_transpose(&mut self, index: usize, transpose: u8) {
-        self.transpose.insert(index, transpose);
+        self.group.set_transpose(index, transpose);
     }
 
     /// `3924:005b` waits for this.
     pub fn is_playing(&self, index: usize) -> bool {
-        self.playing.iter().any(|p| p.index == index)
-    }
-
-    fn start(&mut self, index: usize, priority: u8, looping: bool) {
-        if LOG.with(|l| l.get()) {
-            eprintln!("sound {:04x}[{index}] priority {priority}{}", self.group, if looping { " looped" } else { "" });
-        }
-        self.stop(index);
-        let wanted = self.channels(index);
-        // channels held by sounds that do not give way
-        let held = self.playing.iter().filter(|p| p.priority >= priority).fold(0u16, |m, p| m | p.channels);
-        let channels = wanted & !held;
-        if wanted != 0 && channels == 0 {
-            return;
-        }
-        // sounds of lower priority lose these channels, and stop when they have none left
-        self.playing.retain_mut(|p| {
-            if p.priority < priority {
-                p.channels &= !channels;
-            }
-            let keep = p.channels != 0 || wanted == 0;
-            if !keep {
-                stop_sound(&p.sound);
-            }
-            keep
-        });
-        if !enabled() {
-            return;
-        }
-        let transpose = self.transpose.get(&index).copied();
-        let key = (index, transpose, looping);
-        if !self.cache.contains_key(&key) {
-            let Some(bmf) = self.bmfs.get(index).and_then(|b| b.as_ref()) else { return };
-            let r = render(bmf, transpose, looping);
-            let Some(Ok(sound)) = now(load_sound_from_bytes(&wav(&r.samples))) else { return };
-            self.cache.insert(key, (sound, r.busy));
-        }
-        let (sound, busy) = &self.cache[&key];
-        play_sound(sound, PlaySoundParams { looped: looping, volume: 1.0 });
-        self.playing.push(Playing {
-            index,
-            sound: sound.clone(),
-            priority,
-            channels,
-            started: self.clock,
-            busy: *busy,
-            looping,
-        });
-    }
-}
-
-impl Drop for Sounds {
-    /// Loops stop with the puzzle; a sound already started plays out.
-    fn drop(&mut self) {
-        if enabled() {
-            for p in self.playing.iter().filter(|p| p.looping) {
-                stop_sound(&p.sound);
-            }
-        }
+        self.group.playing(index)
     }
 }
 
@@ -351,6 +608,131 @@ impl PuzzleSounds {
     }
 }
 
+/// Which mute lists the warehouse music uses in each room, and what the tube station
+/// music does. Building music: x01 0x35f + 2 * building (`1622:0085`).
+pub struct WarehouseMusic {
+    building: usize,
+    music: Music,
+    /// The tube station's music and sounds while the player is there (`2dee:1a90`).
+    station: Option<Music>,
+    room_group: Option<u16>,
+}
+
+/// Bytes of the exe's data segment the warehouse music reads.
+pub struct MusicTables {
+    /// DS:0x10e: transposes, 12 bytes per building.
+    pub transposes: Vec<u8>,
+    /// DS:0xa06: the callback period per building.
+    pub periods: Vec<u16>,
+}
+
+impl WarehouseMusic {
+    pub fn new(assets: &Assets, building: usize) -> Self {
+        stop_menu_music();
+        WarehouseMusic {
+            building,
+            music: Music::load(assets, 0x35f + 2 * building as u16),
+            station: None,
+            room_group: None,
+        }
+    }
+
+    /// `1622:0411`: the player enters `room` (0 is the tube station), where `chimps` chimps
+    /// are; `level` is the level within the building (DS:0x44).
+    pub fn enter_room(&mut self, assets: &Assets, room: usize, chimps: usize, level: usize) {
+        if room == 0 {
+            self.music.stop();
+            self.enter_station(assets);
+            return;
+        }
+        if self.station.take().is_some() || self.room_group.is_none() {
+            // 12e0:0619: the room loop loads its sounds
+            set_scene(Some(Group::load(assets, 0x1039)));
+            self.room_group = Some(0x1039);
+        }
+        // 1622:03b6
+        self.music.layers(room.min(4));
+        self.music.mute(4);
+        self.music.mute(5);
+        if chimps > 0 {
+            self.music.unmute(if level > 2 { 5 } else { 4 });
+        }
+        self.start(assets);
+    }
+
+    /// `1622:0346`: starts the building music unless it plays, with the transposes cycling
+    /// at the end of every pass (`12e0:007f`).
+    fn start(&self, assets: &Assets) {
+        if self.music.playing() {
+            return;
+        }
+        self.music.play(true);
+        let t = music_tables(assets);
+        let b = self.building;
+        let first = t.transposes.get(b * 6).copied().unwrap_or(0);
+        self.music.set_transpose(0, first);
+        let cycle: Vec<u8> = (0..6).map(|i| t.transposes.get(b * 12 + i * 2).copied().unwrap_or(0)).collect();
+        let mut i = 0;
+        let period = t.periods.get(b).copied().unwrap_or(0);
+        self.music.set_callback(
+            period,
+            Box::new(move || {
+                i = (i + 1) % 6;
+                vec![Action::Transpose { section: 0, value: cycle[i] }]
+            }),
+        );
+    }
+
+    /// `2dee:1a90`: the tube station's sounds (x01 0x29) and music (x01 0x27, first mute
+    /// list; the second after two passes of `12e0:00bd`, whose period never comes).
+    fn enter_station(&mut self, assets: &Assets) {
+        set_scene(Some(Group::load(assets, 0x29)));
+        self.room_group = None;
+        let music = Music::load(assets, 0x27);
+        music.layers(1);
+        music.play(true);
+        if let Some(period) = music.period {
+            let second = music.mute_list(2);
+            let mut passes = 0;
+            music.set_callback(
+                period,
+                Box::new(move || {
+                    passes += 1;
+                    if passes == 2 {
+                        vec![Action::Mutes(second.clone())]
+                    } else {
+                        vec![]
+                    }
+                }),
+            );
+        }
+        self.station = Some(music);
+        scene_play(10, false, 5);
+    }
+
+    /// `12e0:09aa`: going into a puzzle stops the music.
+    pub fn pause(&self) {
+        self.music.stop();
+    }
+}
+
+impl Drop for WarehouseMusic {
+    fn drop(&mut self) {
+        if self.room_group.is_some() || self.station.is_some() {
+            set_scene(None);
+        }
+    }
+}
+
+/// The warehouse music tables from the exe.
+pub fn music_tables(assets: &Assets) -> MusicTables {
+    let byte = |o: u16| assets.exe.ds_word(o).map(|w| w as u8);
+    MusicTables {
+        transposes: (0..36u16).map_while(|i| byte(0x10e + i)).collect(),
+        periods: (0..3u16).map_while(|i| assets.exe.ds_word(0xa06 + 2 * i)).collect(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -374,5 +756,29 @@ mod tests {
                 assert!(peak > 300, "{group:04x}[{i}] is silent ({peak})");
             }
         }
+    }
+
+    #[test]
+    fn music_settings_parse() {
+        let Some(a) = assets() else { return };
+        let station = Music::load(&a, 0x27);
+        assert!(station.handle.is_some());
+        assert_eq!(station.mute_list(1), vec![5, 7, 8]);
+        assert_eq!(station.mute_list(2), vec![5]);
+        // the word the original reads runs into the next record's header
+        assert_eq!(station.period, Some(0x4905));
+        for b in 0..3u16 {
+            let m = Music::load(&a, 0x35f + 2 * b);
+            assert!(m.handle.is_some() && m.mutes.len() >= 3, "building {b}");
+        }
+        for id in MUSIC {
+            let b = music_record(&a, id).unwrap_or_else(|| panic!("music {id:04x}"));
+            let r = render(&b, None, true);
+            let peak = r.samples.iter().map(|s| s.unsigned_abs()).max().unwrap_or(0);
+            assert!(r.busy > 5.0 && peak > 1000, "music {id:04x}: {} s, peak {peak}", r.busy);
+        }
+        let t = music_tables(&a);
+        assert_eq!(t.periods, vec![1260, 3555, 2119]);
+        assert_eq!(&t.transposes[..12], &[0, 0, 0, 0, 2, 0, 2, 0, 1, 0, 1, 0]);
     }
 }

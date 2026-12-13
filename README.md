@@ -58,7 +58,7 @@ the working directory for imports.
 | Entity scripts (`S` 1033/1034 player, 103d/103e and 1041/1042 chimps, 1035/1036 banana) | Done: frame sizes plus per-state frame and command lists, format from ArcaneNibble's Win32 `eseq.py`. Frame steps move the entity by `dx` and draw it `dy` below its position |
 | Structured `D`, `L M` group sub-records | Not yet decoded |
 | AI upscale | SeedVR2 7B fp8 through ComfyUI is the chosen model. It turns dithered gradients into smooth tones, keeps text legible and takes about 1 s per screen on the RTX 5090. Images under 16 px fall back to 4x_NMKD-Siax. GAN models (Siax, Remacri, Real-ESRGAN) amplify dithering into texture |
-| Engine | Milestone 2: plays the opening sequence from the original animation scripts with original timing and palette fades, then a scene viewer. Loads the original data files, swaps in the HD pack (H toggles), maps the mouse to 320x200 coordinates. Build with `cd engine && cargo run --release -- [game_dir] [hd_dir]`. Milestone 3: full intro with story text, and the sign-in screen (player list, typing, buttons, `players.dat` in the original format, saved per user). Milestone 4 (in progress): warehouse rooms render from the area maps; the player walks, runs, turns, jumps and crouches, stops at walls, goes through side doors, falls through holes and floor gaps, rides vents and trampolines, takes the green pipe to the tube station and back, walks into puzzle doors and throws bananas; chimps ride around, use doors and holes, knock the player over and stop to eat bananas. All eight puzzle types play, with their sound effects (see Puzzles). Not yet: parts, paddles, tube station menu, banana count, music and sounds outside the puzzles |
+| Engine | Milestone 2: plays the opening sequence from the original animation scripts with original timing and palette fades, then a scene viewer. Loads the original data files, swaps in the HD pack (H toggles), maps the mouse to 320x200 coordinates. Build with `cd engine && cargo run --release -- [game_dir] [hd_dir]`. Milestone 3: full intro with story text, and the sign-in screen (player list, typing, buttons, `players.dat` in the original format, saved per user). Milestone 4 (in progress): warehouse rooms render from the area maps; the player walks, runs, turns, jumps and crouches, stops at walls, goes through side doors, falls through holes and floor gaps, rides vents and trampolines, takes the green pipe to the tube station and back, walks into puzzle doors and throws bananas; chimps ride around, use doors and holes, knock the player over and stop to eat bananas. All eight puzzle types play, with their sound effects (see Puzzles). Music and sounds play on the intro, sign-in, warehouse and tube station screens. Not yet: parts, paddles, tube station menu, banana count, status bar sounds |
 
 ## Format notes (Gizmos & Gadgets, DOS)
 
@@ -462,7 +462,7 @@ from the player's files.
   grown back from the middle.
 - **Tests:** every puzzle's sidebar matches its parts; matching by kind and region.
 
-### Puzzle sounds in the engine
+### Sound and music in the engine
 
 Each puzzle module loads one sound group (`3924:0020`, thunk `1e65:0020`): 0x11c6 balance,
 0x11c8 gear, 0x11ca simple machines and jigsaw, 0x11cc electricity, 0x11ce force, 0x11d0
@@ -480,10 +480,17 @@ version, id + 1 the AdLib (OPL2) version, which the engine plays. Each sub-recor
   transpose + bend - 12, clamped to 0..0x5f, through the F-number table at DS:0x1852.
 - Rhythm mode is on: channels 6-10 are bass drum, snare, tom, cymbal and hi-hat.
 
+- Every sound shares the one chip. Each channel has an owner (DS:0x15d8). A sound that
+  starts takes each channel it uses from a sound of lower priority, which plays on
+  silently there (flag bit 1); it is itself silent on a channel held at the same or
+  higher priority. When a sound stops, each of its channels goes to the loudest sound
+  still playing that uses it, whose instrument is loaded again (`1bb4:077c`). The game can
+  also mute single channels (bit 0, `1bb4:0f01` / `0f50`).
+- A callback (`1bb4:0be5`) runs when a sound has played a set number of ticks of a
+  section; the count starts again with each section.
+
 The puzzle code calls play (`1e65:00ae`, index and priority), loop (`00cb`), stop (`00e8`),
-stop all (`00fc`), set transpose (`0124`, the balance swing) and wait (`005b`). A new sound
-takes the channels of lower-priority sounds; channels held at equal or higher priority
-keep playing and the newcomer is not heard on them. `38e2:0299` plays one of four
+stop all (`00fc`), set transpose (`0124`, the balance swing) and wait (`005b`). `38e2:0299` plays one of four
 fanfares at random when a puzzle is solved, and `38e2:03bf` then plays the score tick
 four times. Every module also has a hint and an exit sound:
 
@@ -498,14 +505,54 @@ four times. Every module also has a hint and an exit sound:
 | 0x11d2 energy | 38 | 48 | 39-42 | 49 |
 
 The other sounds of each puzzle are listed at the top of its source file in
-`engine/ssg/src`. The engine renders each sound once into samples with the `oplon` OPL2
-emulator (MIT) and plays it through macroquad's audio. Differences: each sound has its own
-emulated chip, so the priority rule is applied per channel by the engine rather than by
-the chip; waits for a sound to end do not block the game (the solved message shows at
-once and the score ticks follow one another); the energy puzzle's per-picture check
-sounds are not played. `SSG_SOUND_WAV=<dir>` writes every puzzle sound as a WAV file,
-`SSG_SOUND_LOG=1` prints each sound as it starts, `SSG_MUTE=1` turns sound off and
-`SSG_SOUND=1` turns it on during captures.
+`engine/ssg/src`.
+
+Outside the puzzles, segment 1cdd loads sounds: `012d` a group (its handle is the
+*scene* group at DS:0x34f4), `0024` a piece of music, `01e0` a single sound. `03c9` plays
+a scene sound at the given priority + 0x3f, so a scene sound always takes channels from
+the music, which plays at priority 0. A piece of music is an x01 group of settings
+records, an empty record, then the BMF. Settings start with their type: 1 a list of
+channels to mute (`0423` picks the n-th list; 0 unmutes all), 3 a priority, 4 a callback
+period read from +2.
+
+| screen | music | scene sounds | what plays |
+|---|---|---|---|
+| intro (`2c11:0913`) | 0x1020 | 0x1022 | 12 and 13 with the two title pictures (`043f`); actor scripts; all stop after the third part (`05cf`) |
+| sign-in (`2caa:1382`) | 0x1020 (DS:0x98), mute list 1 | 0x102f | 0 for every character typed (`082e`); the music plays on until a building is entered (`12e0:0820`) |
+| rooms (`12e0:0619`, `1622:0411`) | 0x35f + 2 * building | 0x1039 | entity scripts (player, chimps, bananas) |
+| tube station (`2dee:1a90`) | 0x27, mute list 1 | 0x29 | 10 on arrival; the room music stops |
+
+- Room music (`1622:0411`, `03b6`, `0346`): rooms 1-3 use mute list = room, later rooms
+  list 4. Channels 4 and 5 are muted, and one comes back when a chimp is in the room:
+  channel 4 on levels 1-3 of a building, 5 on levels 4 and 5 (DS:0xa01c counts the chimps
+  per room). The music starts if it is not playing, with section 0's transpose from
+  DS:0x10e + 6 * building. Its callback (`12e0:007f`) fires once per pass (the period at
+  DS:0xa06 + 2 * building is the length of the section: 1260, 3555 and 2119 ticks) and
+  steps through six transposes at DS:0x10e + 12 * building + 2 * i. Going into a puzzle
+  stops the music (`12e0:09aa`).
+- The tube station music would switch to its second mute list on the second callback
+  (`12e0:00bd`). Its type-4 record is `04 1b 05` (0x051b = 1307 ticks, the length of the
+  section), but `1cdd:0024` reads the word at +2, which runs into the next record's header:
+  0x4905 ticks, longer than the section. So the callback never fires and the music keeps
+  its first list. The engine reads the record the same way.
+- Animation scripts (`174b:019b`) and entity scripts (command 36, `1834:04a7`) play sound
+  a of the scene group: the high byte of b loops it and the low byte is the priority.
+  Entity scripts play only for entities in the room on screen, and only if the sound is
+  not already playing. Command 37 (actors: -37) stops a sound, and actors' -45 waits for one.
+- Not used by the engine yet: the global group 0x105b (`1cdd:0004`: the status bar's
+  part, score and banana sounds in `1a04`, and the sound-off switch `1cdd:05c8`, which
+  loops its first sound over every channel at priority 0x7f), the screen-wipe sounds
+  (`1473:0479`: 0x1039 sound 25 on, looped at priority 10) and the race movie music 0x30ca.
+
+The engine runs this driver port (`tlc::bmf::Driver`) with the `oplon` OPL2 emulator (MIT)
+on the audio thread through `cpal`, so channel sharing, mutes and callbacks behave as in
+the original. Without an audio device the driver runs silently on the game's clock.
+Differences: waits for a sound to end do not block the game (the solved message shows at
+once and the score ticks follow one another; an actor waiting on -45 waits alone); the
+energy puzzle's per-picture check sounds are not played. `SSG_SOUND_WAV=<dir>` writes every
+sound and one pass of each piece of music as WAV files, `SSG_SOUND_LOG=1` prints each sound
+and piece of music as it starts, `SSG_MUTE=1` turns sound off and `SSG_SOUND=1` turns it on
+during captures.
 
 ### Puzzle doors
 

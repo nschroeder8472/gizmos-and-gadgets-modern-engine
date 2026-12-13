@@ -53,6 +53,10 @@ pub mod cmd {
     pub const BANANA_EATEN: u16 = 30;
     pub const LOOP_BEGIN: u16 = 31;
     pub const LOOP: u16 = 32;
+    /// Plays sound a of the room's group; b: loop flag (high byte) and priority.
+    pub const SOUND: u16 = 36;
+    /// Stops sound a of the room's group.
+    pub const STOP_SOUND: u16 = 37;
     pub const DROP_PART: u16 = 33;
     pub const ALIGN_HOLE_LEFT: u16 = 40;
     pub const ALIGN_HOLE_RIGHT: u16 = 41;

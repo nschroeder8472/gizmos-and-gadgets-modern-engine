@@ -9,7 +9,7 @@
 //! rooms, holes (within a room, down into another room, and the floor gaps of six-floor
 //! rooms), vents (up one floor), trampolines (jumped onto, up two floors), the green pipe
 //! to the tube station (room 0) and walking into puzzle doors (the puzzle itself is not
-//! there yet, so the player walks back out). Not yet: chimps, parts, paddles, sound, the
+//! there yet, so the player walks back out). Not yet: chimps, parts, paddles, the
 //! tube station's own menu.
 
 use std::rc::Rc;
@@ -24,6 +24,7 @@ use crate::anim::{Rng, FRAME_SECONDS};
 use crate::assets::{Assets, PicRef};
 use crate::player::{st, Event, Input, Player};
 use crate::screen::Screen;
+use crate::sound::WarehouseMusic;
 
 pub use crate::exe::AREA_COUNT;
 
@@ -155,6 +156,8 @@ pub struct Warehouse {
     bananas: Vec<Banana>,
     /// Game frames left in which chimps cannot knock the player over.
     safe_frames: u32,
+    /// The building's music and the room sounds, while a game is played.
+    music: Option<WarehouseMusic>,
     rng: Rng,
     /// Packages lying in each room.
     packages: Vec<Vec<Package>>,
@@ -251,6 +254,7 @@ impl Warehouse {
             banana_views,
             chimps: Vec::new(),
             bananas: Vec::new(),
+            music: None,
             safe_frames: 0,
             rng: Rng::new(seed),
             packages: Vec::new(),
@@ -499,6 +503,7 @@ impl Warehouse {
         self.player = None;
         self.pending = None;
         self.station_return = None;
+        self.music = None;
     }
 
     fn enter_room(&mut self, assets: &mut Assets, room: usize) {
@@ -506,7 +511,35 @@ impl Warehouse {
             self.room = room;
             self.room_changed(assets);
             self.bananas.clear();
+            self.room_music(assets);
         }
+    }
+
+    /// Starts the building's music and room sounds (`12e0:0820`, then the room entry).
+    pub fn start_music(&mut self, assets: &Assets) {
+        self.music = Some(WarehouseMusic::new(assets, self.level / 5));
+        self.room_music(assets);
+    }
+
+    /// `1622:0411`: the music's layers for the room and its chimps.
+    fn room_music(&mut self, assets: &Assets) {
+        let chimps = self.chimps.iter().filter(|c| c.room == self.room).count();
+        let (room, level) = (self.room, self.level % 5);
+        if let Some(m) = self.music.as_mut() {
+            m.enter_room(assets, room, chimps, level);
+        }
+    }
+
+    /// `12e0:09aa`: a puzzle stops the music.
+    pub fn pause_music(&mut self) {
+        if let Some(m) = self.music.as_ref() {
+            m.pause();
+        }
+    }
+
+    /// Back from a puzzle: the room is entered again.
+    pub fn resume_music(&mut self, assets: &Assets) {
+        self.room_music(assets);
     }
 
     fn entity_view(views: &[View], kind: ViewKind) -> Option<&View> {

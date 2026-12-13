@@ -108,6 +108,9 @@ pub struct Player {
     /// Current frame: index into the sprite group, drawing offset below `y`, mirrored.
     pub frame: Option<(usize, i32, bool)>,
     pub hidden: bool,
+    /// The entity is in the room on screen: only then do its sound commands play
+    /// (`1834:049b`).
+    pub audible: bool,
     idle: u32,
     /// Horizontal move of the last script step, undone when it runs into a wall.
     pub last_dx: i32,
@@ -142,6 +145,7 @@ impl Player {
             wait: 0,
             frame: None,
             hidden: false,
+            audible: true,
             idle: 0,
             last_dx: 0,
             hole_cx: None,
@@ -383,8 +387,22 @@ impl Player {
                             self.pc += 1;
                         }
                     }
+                    cmd::SOUND => {
+                        // 1834:04a7: sound a of the room's group unless it is playing; b's high
+                        // byte loops it, its low byte is the priority
+                        if self.audible && !crate::sound::scene_playing(a.max(0) as usize) {
+                            crate::sound::scene_play(a.max(0) as usize, b >> 8 != 0, b as u8);
+                        }
+                        self.pc += 1;
+                    }
+                    cmd::STOP_SOUND => {
+                        if self.audible {
+                            crate::sound::scene_stop(a.max(0) as usize);
+                        }
+                        self.pc += 1;
+                    }
                     cmd::END => return,
-                    // Sounds, items, chimps and hints are not handled yet.
+                    // Items, chimps and hints are not handled yet.
                     _ => self.pc += 1,
                 },
             }
