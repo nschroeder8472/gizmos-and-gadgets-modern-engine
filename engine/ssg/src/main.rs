@@ -15,7 +15,7 @@
 //! SSG_SHOT_SIGNIN=<prefix> saves the sign-in screen with a typed name and exits;
 //! SSG_SHOT_WALK=<prefix> plays the key script SSG_WALK (e.g. "R60 r40 J20 L60": R/L walk,
 //! r/l run, J jump, U up, D down, T throw, W wait; numbers are game frames) in room SSG_WALK_ROOM
-//! ("area,room", 0-based; areas are building * 5 + level), optionally standing at SSG_WALK_AT ("floor,x"), saving every 6th frame;
+//! ("area,room", 0-based; areas are building * 5 + level), optionally standing at SSG_WALK_AT ("floor,x"), carrying the first SSG_GIVE_PARTS parts, saving every 6th frame;
 //! SSG_TRACE_STATES=1 prints every player state change;
 //! SSG_SHOT_ROOMS=<prefix> saves every warehouse room of every level and exits;
 //! SSG_PALETTE_LOG=<file.json> records every (picture, palette) pair drawn, written on exit;
@@ -47,6 +47,7 @@ mod screen;
 mod signin;
 mod simple;
 mod sound;
+mod status;
 mod text;
 mod warehouse;
 
@@ -162,6 +163,9 @@ async fn main() {
         let mut wh = Warehouse::new(&mut assets, level, room);
         wh.spawn_player();
         wh.start_music(&assets);
+        if let Some(n) = std::env::var("SSG_GIVE_PARTS").ok().and_then(|v| v.parse().ok()) {
+            wh.give_parts(n);
+        }
         if let Some((f, x)) = std::env::var("SSG_WALK_AT").ok().and_then(|v| v.split_once(',').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?)))) {
             wh.place_player(f, x);
         }
@@ -345,6 +349,7 @@ async fn main() {
                 }
             };
             let dt = if walk_script.is_some() { warehouse_step() } else { get_frame_time().min(0.1) as f64 };
+            wh.status_mouse(&assets, scr.mouse(), is_mouse_button_pressed(MouseButton::Left), is_mouse_button_released(MouseButton::Left));
             wh.update(&mut assets, keys, dt);
             wh.draw(&mut assets, &scr);
             let who = player.as_deref().map(|p| format!("{p}  ")).unwrap_or_default();

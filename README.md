@@ -58,7 +58,7 @@ the working directory for imports.
 | Entity scripts (`S` 1033/1034 player, 103d/103e and 1041/1042 chimps, 1035/1036 banana) | Done: frame sizes plus per-state frame and command lists, format from ArcaneNibble's Win32 `eseq.py`. Frame steps move the entity by `dx` and draw it `dy` below its position |
 | Structured `D`, `L M` group sub-records | Not yet decoded |
 | AI upscale | SeedVR2 7B fp8 through ComfyUI is the chosen model. It turns dithered gradients into smooth tones, keeps text legible and takes about 1 s per screen on the RTX 5090. Images under 16 px fall back to 4x_NMKD-Siax. GAN models (Siax, Remacri, Real-ESRGAN) amplify dithering into texture |
-| Engine | Milestone 2: plays the opening sequence from the original animation scripts with original timing and palette fades, then a scene viewer. Loads the original data files, swaps in the HD pack (H toggles), maps the mouse to 320x200 coordinates. Build with `cd engine && cargo run --release -- [game_dir] [hd_dir]`. Milestone 3: full intro with story text, and the sign-in screen (player list, typing, buttons, `players.dat` in the original format, saved per user). Milestone 4 (in progress): warehouse rooms render from the area maps; the player walks, runs, turns, jumps and crouches, stops at walls, goes through side doors, falls through holes and floor gaps, rides vents and trampolines, takes the green pipe to the tube station and back, walks into puzzle doors and throws bananas; chimps ride around, use doors and holes, knock the player over and stop to eat bananas. All eight puzzle types play, with their sound effects (see Puzzles). Music and sounds play on the intro, sign-in, warehouse and tube station screens. Not yet: parts, paddles, tube station menu, banana count, status bar sounds |
+| Engine | Milestone 2: plays the opening sequence from the original animation scripts with original timing and palette fades, then a scene viewer. Loads the original data files, swaps in the HD pack (H toggles), maps the mouse to 320x200 coordinates. Build with `cd engine && cargo run --release -- [game_dir] [hd_dir]`. Milestone 3: full intro with story text, and the sign-in screen (player list, typing, buttons, `players.dat` in the original format, saved per user). Milestone 4 (in progress): warehouse rooms render from the area maps; the player walks, runs, turns, jumps and crouches, stops at walls, goes through side doors, falls through holes and floor gaps, rides vents and trampolines, takes the green pipe to the tube station and back, walks into puzzle doors and throws bananas; chimps ride around, use doors and holes, knock the player over and stop to eat bananas. All eight puzzle types play, with their sound effects (see Puzzles). Music and sounds play on the intro, sign-in, warehouse and tube station screens. The status bar shows the parts carried (scrolling, recycling by dragging a part to the can), the parts needed, bananas and score, with its sounds. Not yet: the vehicle, paddles, tube station menu, saved progress |
 
 ## Format notes (Gizmos & Gadgets, DOS)
 
@@ -151,8 +151,12 @@ and eat (states 30/31).
 
 Per area, `I` record 0x350 + area lists the packages: word 0 is the total, word n the count
 in room n (room 0, the tube station, has none). `D` record 0x2f5 + area holds the part
-definitions: word 1 is the count, and 142-byte entries sit at the end of the record (word
-0x36 holds flags; 0x4000 marks a recycled part). As in DOS `153f:01b6`, the package ids
+definitions (`153f:0000`): word 1 is the count, word 3 the number of kinds of part the
+vehicle needs (those kinds follow from 0x2d), word 5 the picture group of the part icons.
+The 142-byte entries start at 0x33: +0x08 kind (body, wheels, brakes, paint, decal...),
++0x0a variant, +0x0e 1 if the vehicle needs this kind, +0x10 icon in the icon group, +0x12
+and +0x14 pictures, +0x16 the S record of the name ("4 wheels with metal bushings."),
++0x1c a linked entry, +0x36 flags (0x4000 marks a recycled part). As in DOS `153f:01b6`, the package ids
 are a shuffle of 0..total, and ids past the definition count become banana packages.
 
 `1622:0a76` places a package on a shuffled grid spot that does not touch another package,
@@ -167,7 +171,42 @@ all are used up, the original banana packages are placed again in random rooms. 
 chimp crossing a package picks it up (states 28/29). Bananas are moved to another room; a
 part is carried, one at most. A chimp that knocks the player over takes one of the
 player's parts at random. A chimp eating a banana drops its part (DROP_PART in states
-30/31). Part names, the parts list, and the puzzle rewards are not done yet.
+30/31). The vehicle itself and the puzzle rewards are not done yet.
+
+### Status bar
+
+Segment 1a04 draws the bar under the room (y 165-199, colour 0x16 with a two-pixel line of
+0x17 on top). Its pictures are x01 0x1058: the labels `PARTS NEEDED`, `BANANAS` and `SCORE`
+at x 218 (y 166, 177, 188), the recycling can at (191, 172) and the left arrow at (2, 173),
+drawn mirrored at (178, 173) for the right one. Their palette fragment, and the icon
+group's, come before the room's. The numbers use the digits x01 0x105a, 11 pixels apart,
+most significant first (`1a04:0058`): 2 digits for parts needed at x 297, 3 for bananas
+at 286, 6 for the score at 253. The digits are green (colours 0x18-0x1a) and are
+recoloured to the row's colours, from the table at DS:0x131a: 0x10-0x12 (red) and
+0x13-0x15 (blue).
+
+- Parts needed (DS:0x4582) starts at word 3 of the part record. It goes down when the
+  player picks up a needed kind they had none of, and up when they lose the last one. The
+  first time it reaches 0, help message 0x1050 is shown. Bananas are DS:0x457e (10 at the
+  start of a building). The score is DS:0x4572 (a long).
+- The parts list (`1a04:0348`, `0588`) shows the icons of the carried parts, from x 20 at
+  y 168, 4 pixels apart, as many as fit in 0x99 pixels. A part picked up joins the end and
+  the list is laid out around it, taking the entries before and after it in turn. The left
+  arrow lays it out again from the entry before the first one shown, the right arrow from
+  the entry after the last one.
+- The name of a part (`1a04:0a11`, font 1, colour 0, wrapped to 0x66 pixels) covers the
+  labels when it is picked up or taken from the list. It stays until the bar is drawn
+  again: on entering a room, or when a part is recycled or lost. A number that changes in
+  the meantime is drawn over it.
+- Clicking a part in the list picks it up (`1a04:090e`); it follows the mouse inside the bar.
+  Dropping it on the can recycles it (`1a04:0a82`): it gets flag 0x4000, goes back to a
+  random room, and help message 0x1049 is shown the first time.
+- Sounds (x01 0x105b, `1cdd:0004`, priority 5): 1 when the score changes, 3 recycling, 4
+  taking a part from the list, 5 when the banana count changes, 6 scrolling. Sound 0
+  belongs to the sound-off switch.
+- A solved puzzle adds 4 x 100 points, one with each score tick (`38e2:03bf`, `1a04:0d36`).
+  The original counts them on the puzzle's solved panel (x01 0x1091 at y 165), while the
+  engine adds them when the puzzle closes, and the score sound plays once in the room.
 
 ## Resource index
 
@@ -539,9 +578,9 @@ period read from +2.
   a of the scene group: the high byte of b loops it and the low byte is the priority.
   Entity scripts play only for entities in the room on screen, and only if the sound is
   not already playing. Command 37 (actors: -37) stops a sound, and actors' -45 waits for one.
-- Not used by the engine yet: the global group 0x105b (`1cdd:0004`: the status bar's
-  part, score and banana sounds in `1a04`, and the sound-off switch `1cdd:05c8`, which
-  loops its first sound over every channel at priority 0x7f), the screen-wipe sounds
+- The global group 0x105b (`1cdd:0004`) holds the status bar's sounds (see Status bar).
+- Not used by the engine yet: the sound-off switch `1cdd:05c8`, which loops sound 0 of
+  0x105b over every channel at priority 0x7f, the screen-wipe sounds
   (`1473:0479`: 0x1039 sound 25 on, looped at priority 10) and the race movie music 0x30ca.
 
 The engine runs this driver port (`tlc::bmf::Driver`) with the `oplon` OPL2 emulator (MIT)

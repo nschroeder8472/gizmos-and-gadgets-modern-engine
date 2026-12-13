@@ -9,7 +9,7 @@
 //! rooms, holes (within a room, down into another room, and the floor gaps of six-floor
 //! rooms), vents (up one floor), trampolines (jumped onto, up two floors), the green pipe
 //! to the tube station (room 0) and walking into puzzle doors (the puzzle itself is not
-//! there yet, so the player walks back out). Not yet: chimps, parts, paddles, the
+//! there yet, so the player walks back out). The status bar is in `status.rs`. Not yet: the vehicle, paddles, the
 //! tube station's own menu.
 
 use std::rc::Rc;
@@ -25,6 +25,7 @@ use crate::assets::{Assets, PicRef};
 use crate::player::{st, Event, Input, Player};
 use crate::screen::Screen;
 use crate::sound::WarehouseMusic;
+use crate::status::{Action as StatusAction, Item as StatusItem, StatusBar};
 
 pub use crate::exe::AREA_COUNT;
 
@@ -166,6 +167,15 @@ pub struct Warehouse {
     pub bananas_left: u32,
     /// Flags of the area's part definitions (0x4000: recycled).
     part_flags: Vec<u16>,
+    /// The area's part definitions.
+    part_defs: Vec<PartDef>,
+    /// Kinds of part the vehicle needs (word 3 of the part record).
+    kinds_needed: u32,
+    pub score: u32,
+    /// The status bar under the room.
+    status: StatusBar,
+    /// First-time help messages already shown (H records).
+    hints_shown: Vec<u16>,
     /// Banana packages put down at the start, put down again when all are used up.
     banana_packages: usize,
     /// Package the player is picking up.
@@ -183,15 +193,36 @@ struct Package {
     part: u16,
 }
 
+/// What the game uses of a part definition.
+#[derive(Clone, Debug, Default)]
+struct PartDef {
+    /// +0x08: the kind (body, wheels, ...).
+    kind: u16,
+    /// +0x0e: the vehicle needs a part of this kind (`153f:0189`).
+    needed: bool,
+    /// +0x10: icon in the area's icon group.
+    icon: u16,
+    icon_width: i32,
+    /// +0x16: the S record of the name.
+    name: Vec<u8>,
+}
+
 /// Part id of a banana package.
 const BANANAS: u16 = 1000;
 const BANANAS_PER_PACKAGE: u32 = 5;
 const START_BANANAS: u32 = 10;
-/// Part definitions per area: D records 0x2f5 + area (word 1 = count, 142-byte entries at
-/// the end). Packages per room: I records 0x350 + area (word 0 = total, word n = room n).
+/// Part definitions per area: D records 0x2f5 + area (word 1 = count, word 3 = kinds needed,
+/// word 5 = icon group; the needed kinds' words from 0x2d; 142-byte entries from 0x33, as
+/// `153f:0000` reads them). Packages per room: I records 0x350 + area (word 0 = total,
+/// word n = room n).
 const PART_DEFS: u16 = 0x2f5;
 const PART_COUNTS: u16 = 0x350;
 const PART_DEF_SIZE: usize = 0x8e;
+const PART_DEF_BASE: usize = 0x33;
+/// "You just recycled a part..."
+const HINT_RECYCLED: u16 = 0x1049;
+/// "You've collected all the parts you need for your vehicle!..."
+const HINT_ALL_PARTS: u16 = 0x1050;
 
 /// Package grid of a room kind (DOS `1622:0a76`): rows, first x, columns, first y, row
 /// height, sprite, package width, column width, height.
@@ -261,6 +292,11 @@ impl Warehouse {
             parts: Vec::new(),
             bananas_left: START_BANANAS,
             part_flags: Vec::new(),
+            part_defs: Vec::new(),
+            kinds_needed: 0,
+            score: 0,
+            status: StatusBar::new(assets, 0),
+            hints_shown: Vec::new(),
             banana_packages: 0,
             picking: None,
             level,
@@ -293,6 +329,8 @@ impl Warehouse {
         self.room_changed(assets);
         self.place_chimps(assets);
         self.place_packages_at_start(assets);
+        // the part icons' colours are known now
+        self.palette = self.room_palette(assets);
     }
 
     /// Puts the area's packages down as the original does at the start of a level: the
@@ -301,22 +339,35 @@ impl Warehouse {
         let n = self.room_count();
         self.packages = vec![Vec::new(); n];
         let area = self.level as u16;
-        self.part_flags = assets
-            .res
-            .get(ResourceId(PART_DEFS + area))
-            .ok()
-            .and_then(|r| {
-                let d = &r.data;
-                let count = u16::from_le_bytes([*d.get(2)?, *d.get(3)?]) as usize;
-                let base = d.len().checked_sub(count * PART_DEF_SIZE)?;
-                (0..count)
-                    .map(|i| {
-                        let o = base + i * PART_DEF_SIZE + 0x36;
-                        Some(u16::from_le_bytes([*d.get(o)?, *d.get(o + 1)?]))
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
+        let record = assets.res.get(ResourceId(PART_DEFS + area)).map(|r| r.data.clone()).unwrap_or_default();
+        let word = |o: usize| record.get(o..o + 2).map(|b| u16::from_le_bytes([b[0], b[1]])).unwrap_or(0);
+        let count = word(2) as usize;
+        self.kinds_needed = word(6) as u32;
+        self.status.icon_group = word(10);
+        let mut defs = Vec::new();
+        let mut flags = Vec::new();
+        for i in 0..count {
+            let o = PART_DEF_BASE + i * PART_DEF_SIZE;
+            if o + PART_DEF_SIZE > record.len() {
+                break;
+            }
+            let icon = word(o + 0x10);
+            let icon_width = StatusBar::icon_pic(assets, self.status.icon_group, icon)
+                .and_then(|p| assets.sprite(p, &self.palette))
+                .map(|s| s.logical.x as i32)
+                .unwrap_or(40);
+            let name = assets
+                .res
+                .get(ResourceId(word(o + 0x16)))
+                .map(|r| r.data.iter().copied().take_while(|&c| c != 0).collect())
+                .unwrap_or_default();
+            defs.push(PartDef { kind: word(o + 8), needed: word(o + 0xe) != 0, icon, icon_width, name });
+            flags.push(word(o + 0x36));
+        }
+        self.part_defs = defs;
+        self.part_flags = flags;
+        let items = self.status_items();
+        self.status.reset(&items);
         let counts: Vec<u16> = assets
             .res
             .get(ResourceId(PART_COUNTS + area))
@@ -397,9 +448,76 @@ impl Warehouse {
         format!("bananas {}  parts {}/{}", self.bananas_left, self.parts.len(), self.part_flags.len())
     }
 
-    fn part_name(&self, part: u16) -> String {
-        let recycled = self.part_flags.get(part as usize).is_some_and(|f| f & 0x4000 != 0);
-        format!("part {}{}", part + 1, if recycled { " (recycled)" } else { "" })
+    /// What the status bar lists: the parts carried, in the order they were picked up.
+    fn status_items(&self) -> Vec<StatusItem> {
+        self.parts
+            .iter()
+            .map(|&p| {
+                let d = self.part_defs.get(p as usize).cloned().unwrap_or_default();
+                StatusItem { icon: d.icon, width: d.icon_width, name: d.name }
+            })
+            .collect()
+    }
+
+    /// Parts still needed (DS:0x4582): set to the record's kind count at the start of a
+    /// level (`153f:0316`), less one for each needed kind the player carries a part of
+    /// (`18f5` picking up, `1a04:0823` / `0a82` losing the last one).
+    pub fn parts_needed(&self) -> u32 {
+        let mut kinds: Vec<u16> =
+            self.parts.iter().filter_map(|&p| self.part_defs.get(p as usize)).filter(|d| d.needed).map(|d| d.kind).collect();
+        kinds.sort_unstable();
+        kinds.dedup();
+        self.kinds_needed.saturating_sub(kinds.len() as u32)
+    }
+
+    /// A first-time help message (`0e3d:002a`): its text after the title, once a game.
+    fn hint(&mut self, assets: &Assets, id: u16) {
+        if self.hints_shown.contains(&id) {
+            return;
+        }
+        self.hints_shown.push(id);
+        let Ok(r) = assets.res.get(ResourceId(id)) else { return };
+        let body = r.data.split(|&c| c == 0xff).nth(2).unwrap_or(&[]);
+        let text: String = body.iter().take_while(|&&c| c != 0).map(|&c| if c == b'\r' { ' ' } else { c as char }).collect();
+        self.message = Some((text.split_whitespace().collect::<Vec<_>>().join(" "), 8 * 36));
+    }
+
+    /// The mouse over the status bar: scrolling the list, dragging a part to the can.
+    pub fn status_mouse(&mut self, assets: &Assets, at: Option<Vec2>, pressed: bool, released: bool) {
+        let Some(at) = at else {
+            if released {
+                self.status.dragging = None;
+            }
+            return;
+        };
+        let items = self.status_items();
+        if let Some(StatusAction::Recycle(i)) = self.status.mouse(&items, at, pressed, released) {
+            self.recycle(assets, i);
+        }
+    }
+
+    /// Test hook (`SSG_GIVE_PARTS=n`): the player carries the first n parts.
+    pub fn give_parts(&mut self, n: usize) {
+        for p in 0..n.min(self.part_defs.len()) {
+            self.parts.push(p as u16);
+            let items = self.status_items();
+            self.status.added(&items);
+        }
+    }
+
+    /// `1a04:0a82`: the part goes back into the warehouse as a recycled part.
+    fn recycle(&mut self, assets: &Assets, i: usize) {
+        if i >= self.parts.len() {
+            return;
+        }
+        let part = self.parts.remove(i);
+        if let Some(f) = self.part_flags.get_mut(part as usize) {
+            *f |= 0x4000;
+        }
+        self.place_elsewhere(part);
+        let items = self.status_items();
+        self.status.removed(&items, i);
+        self.hint(assets, HINT_RECYCLED);
     }
 
     fn room_changed(&mut self, assets: &mut Assets) {
@@ -429,6 +547,8 @@ impl Warehouse {
     /// the level is reloaded. With `go_through` (Enter on the solved screen, DS:0xb144) the
     /// player comes out of the other end.
     pub fn solve_door(&mut self, assets: &mut Assets, room: usize, door: usize, go_through: bool) {
+        // 38e2:03bf: four times 100 points while the score sound plays (1a04:0d36)
+        self.score += 400;
         let partner = self.partner_door(room, door);
         for (r, d) in [Some((room, door)), partner].into_iter().flatten() {
             let large = self.room_kind(r) == Some(ViewKind::Large);
@@ -474,6 +594,10 @@ impl Warehouse {
     /// The original applies the palette fragments of every group as it loads it.
     fn room_palette(&self, assets: &Assets) -> Palette {
         let mut p = assets.base_palette.clone();
+        // the status bar's pictures (loaded at the start, 1a04:025b) and the area's part
+        // icons (153f:0000) bring their colours before the room's
+        assets.apply_group_palette(&mut p, ResourceId(crate::status::PICTURES));
+        assets.apply_group_palette(&mut p, ResourceId(self.status.icon_group));
         if let Some(view) = self.view() {
             // The player's sprite group carries its own palette record (colours 64-95).
             assets.apply_group_palette(&mut p, view.frames);
@@ -495,6 +619,7 @@ impl Warehouse {
             // Chimp kinds change with the level.
             let mut fresh = Warehouse::new(assets, self.level, room);
             fresh.message = None;
+            fresh.score = self.score;
             *self = fresh;
         } else {
             self.room = self.room.min(self.room_count().saturating_sub(1));
@@ -512,6 +637,8 @@ impl Warehouse {
             self.room_changed(assets);
             self.bananas.clear();
             self.room_music(assets);
+            // 12e0:096a draws the whole bar again
+            self.status.redraw();
         }
     }
 
@@ -624,6 +751,7 @@ impl Warehouse {
     }
 
     fn game_frame(&mut self, assets: &mut Assets, input: Input) {
+        self.status.values([self.parts_needed(), self.bananas_left, self.score]);
         if let Some((_, left)) = self.message.as_mut() {
             *left = left.saturating_sub(1);
             if *left == 0 {
@@ -823,14 +951,18 @@ impl Warehouse {
                         let list = &mut self.packages[self.room];
                         if let Some(i) = list.iter().position(|k| k.x == x && k.floor == f) {
                             let k = list.remove(i);
-                            let text = if k.part == BANANAS {
+                            if k.part == BANANAS {
+                                // 12e0:0aea
                                 self.bananas_left += BANANAS_PER_PACKAGE;
-                                format!("{BANANAS_PER_PACKAGE} bananas!")
                             } else {
+                                let before = self.parts_needed();
                                 self.parts.push(k.part);
-                                format!("You found {}.", self.part_name(k.part))
-                            };
-                            self.message = Some((text, 3 * 36));
+                                let items = self.status_items();
+                                self.status.added(&items);
+                                if before > 0 && self.parts_needed() == 0 {
+                                    self.hint(assets, HINT_ALL_PARTS);
+                                }
+                            }
                         }
                     }
                 }
@@ -878,7 +1010,14 @@ impl Warehouse {
         frames.get(frame).or(frames.first()).map(|&s| PicRef { id, sub: Some(s as u16) })
     }
 
-    pub fn draw(&self, assets: &mut Assets, scr: &Screen) {
+    pub fn draw(&mut self, assets: &mut Assets, scr: &Screen) {
+        self.draw_room(assets, scr);
+        let items = self.status_items();
+        let pal = self.palette.clone();
+        self.status.draw(assets, scr, &pal, &items, scr.mouse());
+    }
+
+    fn draw_room(&self, assets: &mut Assets, scr: &Screen) {
         let Some(room) = self.current().cloned() else { return };
         let pal = self.palette.clone();
         let statics = room.statics.iter().map(|s| (s.sprite, s.gfx, s.flags, 0usize));
@@ -1021,11 +1160,13 @@ impl Warehouse {
                     self.safe_frames = SAFE_AFTER_HIT;
                     // The chimp grabs one of the player's parts at random.
                     if !self.parts.is_empty() {
-                        let part = self.parts.remove(self.rng.next() as usize % self.parts.len());
+                        let i = self.rng.next() as usize % self.parts.len();
+                        let part = self.parts.remove(i);
                         if let Some(old) = c.held.replace(part) {
                             self.place_elsewhere(old);
                         }
-                        self.message = Some((format!("A chimp took {}!", self.part_name(part)), 3 * 36));
+                        let items = self.status_items();
+                        self.status.removed(&items, i);
                     }
                 }
             }
