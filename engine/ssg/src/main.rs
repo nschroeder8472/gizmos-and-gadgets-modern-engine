@@ -34,6 +34,7 @@ mod force;
 mod gear;
 mod intro;
 mod jigsaw;
+mod magnet;
 mod player;
 mod players;
 mod puzzle_screen;

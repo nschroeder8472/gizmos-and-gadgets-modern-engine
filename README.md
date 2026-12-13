@@ -232,7 +232,7 @@ each type's data into puzzles (221 in all); `--json` prints everything.
 | jigsaw | 3a4a | F 0x209c + n: ten 18-byte piece records; pictures in group 0x2088 + n | 20 | yes, playable |
 | electricity | 3083 | F 0x20bf + n, 280 bytes | 30 | no |
 | balance | 32fe | D 0x211b: u16 count, 42-byte entries (sidebar counts, right-arm stacks) | 32 | yes, playable |
-| magnet | 35bb | D 0x11a1: 30 point counts, then 320 bytes each, starting with (x, y, 0, 0) outline points | 30 | partly |
+| magnet | 35bb | D 0x11a1: 30 outline counts, then 320 bytes each of (x, y, direction, horseshoe) outlines | 30 | yes, playable |
 
 The modules were matched by their instruction texts (for example T 0x214d "Balance the
 scale.", T 0x11c5 "Arrange the magnets..."). `38e2` draws the "You solved the puzzle"
@@ -378,6 +378,36 @@ tables are read from the player's `ssg.exe`.
 - **Differences:** the ball is not clipped as it drops into a hole; no sounds.
 - **Tests:** every puzzle has a solving setting; shot paths; tool script parsing.
 
+### Magnet puzzle in the engine
+
+`engine/ssg/src/magnet.rs` plays the magnet puzzle (DOS module 35bb). Every table is read
+from the player's files.
+
+- **Data:** D 0x11a1 holds 30 target counts, then 320 bytes per puzzle of 8-byte outlines
+  (x, y, direction, horseshoe). Puzzle n uses data index DS:0x2ae4[n] - 1 and hint
+  T 0x11a6 + DS:0x2ae4[n]. The sidebar counts are at DS:0x2a8a (three bytes per data
+  index: bars and the two horseshoe kinds, whose poles are swapped).
+- **Poles (DS:0x29fa):** six points per kind x 4 + direction; points 0-2 are one pole and
+  3-5 the other, -1 unused.
+- **Forces (`35bb:06ba`, `35bb:08ae`):** every pole of a magnet feels every pole of every
+  other magnet nearer than 18 pixels, (18 - d)^3 along the line between them, away from a
+  like pole and toward an unlike one. A pole one pixel from an unlike pole along an axis
+  makes the magnet stick. The other magnet's unused points are not skipped, so they count
+  as a pole at (x - 1, y - 1), as in the original.
+- **Movement (`35bb:0efc`, `35bb:113c`):** after a magnet is put down or picked up, up to
+  16 rounds of four steps, 4 ticks each. Each step moves a magnet one pixel across when
+  its gathered force passes 512 (64 on odd steps, 1 on step 1), then one pixel down when
+  its force passes 64 (16, 1). Magnets never leave the table or overlap, and a magnet
+  whose like pole touches another is nudged.
+- **Solved (`35bb:16f7`):** every outline has its own magnet of the right shape within
+  4 pixels; bars match either way round.
+- **Controls:** click a sidebar magnet or one on the table to hold it, ROTATE (or the
+  right button) turns it, click the table to put it down or the sidebar to put it back.
+- **Differences:** no sounds; the pointer is not moved to the magnet's corner, the
+  magnet keeps its place under the pointer instead.
+- **Tests:** pull, push and placement rules; every puzzle can be laid out one magnet at
+  a time with the magnets moving after each.
+
 ### Puzzle doors
 
 Doors have no puzzle of their own. The puzzle scene (`38e2:0000`, main scene 9) picks
@@ -403,7 +433,7 @@ With Enter on the solved message (DS:0xb144) the player comes out of the other e
 open door always leads to its other end.
 
 The engine follows all of this (`puzzles.rs`, `Warehouse::solve_door`). Only the energy, gear,
-jigsaw, balance and force puzzles are playable, so the picker draws again when it lands on another type. Solved flags last for the session; the original keeps
+jigsaw, balance, force and magnet puzzles are playable, so the picker draws again when it lands on another type. Solved flags last for the session; the original keeps
 them with the player.
 
 ## Animation

@@ -6,6 +6,7 @@ use crate::assets::Assets;
 use crate::balance::BalanceScreen;
 use crate::energy::EnergyScreen;
 use crate::force::ForceScreen;
+use crate::magnet::MagnetScreen;
 use crate::gear::GearScreen;
 use crate::jigsaw::JigsawScreen;
 use crate::puzzles::{Outcome, PuzzleType};
@@ -70,7 +71,7 @@ impl ScriptInput {
 impl PuzzleScreen {
     /// Types this engine can play.
     pub fn playable(t: PuzzleType) -> bool {
-        matches!(t, PuzzleType::Energy | PuzzleType::Gear | PuzzleType::Jigsaw | PuzzleType::Balance | PuzzleType::Force)
+        matches!(t, PuzzleType::Energy | PuzzleType::Gear | PuzzleType::Jigsaw | PuzzleType::Balance | PuzzleType::Force | PuzzleType::Magnet)
     }
 
     pub fn new(assets: &mut Assets, kind: PuzzleType, n: usize) -> Option<Self> {
@@ -80,6 +81,7 @@ impl PuzzleScreen {
             PuzzleType::Jigsaw => Box::new(JigsawScreen::new(assets, n)?),
             PuzzleType::Balance => Box::new(BalanceScreen::new(assets, n)?),
             PuzzleType::Force => Box::new(ForceScreen::new(assets, n)?),
+            PuzzleType::Magnet => Box::new(MagnetScreen::new(assets, n)?),
             _ => return None,
         };
         Some(PuzzleScreen { kind, inner })
@@ -309,5 +311,38 @@ impl Puzzle for ForceScreen {
     }
     fn solve_now(&mut self, assets: &mut Assets) {
         ForceScreen::solve_now(self, assets)
+    }
+}
+
+impl Puzzle for MagnetScreen {
+    fn number(&self) -> usize {
+        self.number
+    }
+    fn outcome(&self) -> Option<Outcome> {
+        self.outcome
+    }
+    fn help(&self) -> &'static str {
+        "click a magnet, ROTATE (or right click) turns it, click the table to put it down, HINT, R reset, Esc leave"
+    }
+    fn update(&mut self, assets: &mut Assets, scr: &Screen, dt: f64) {
+        MagnetScreen::update(self, assets, scr, dt)
+    }
+    fn tick(&mut self, assets: &mut Assets, dt: f64) {
+        MagnetScreen::tick(self, assets, dt)
+    }
+    fn draw(&mut self, assets: &mut Assets, scr: &Screen) {
+        MagnetScreen::draw(self, assets, scr)
+    }
+    fn click(&mut self, assets: &mut Assets, p: Vec2) {
+        self.press(assets, p)
+    }
+    fn press_enter(&mut self, assets: &mut Assets) {
+        MagnetScreen::press_enter(self, assets)
+    }
+    fn solve_now(&mut self, assets: &mut Assets) {
+        MagnetScreen::solve_now(self, assets)
+    }
+    fn reset(&mut self) {
+        MagnetScreen::reset(self)
     }
 }
