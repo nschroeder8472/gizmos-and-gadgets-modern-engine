@@ -1,0 +1,9 @@
+# Offline asset pipeline (not needed to run the engine)
+numpy
+pillow
+scipy
+capstone
+spandrel
+# torch with CUDA: install from https://download.pytorch.org/whl/cu130
+torch
+torchvision

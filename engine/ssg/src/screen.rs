@@ -1,0 +1,41 @@
+//! Maps the game's 320x200 logical screen onto the window, letterboxed at 16:10.
+//! All game logic works in logical pixels; only drawing knows the real resolution.
+
+use macroquad::prelude::*;
+
+use crate::assets::Sprite;
+
+pub const LOGICAL_W: f32 = 320.0;
+pub const LOGICAL_H: f32 = 200.0;
+
+pub struct Screen {
+    pub scale: f32,
+    pub origin: Vec2,
+}
+
+impl Screen {
+    pub fn fit() -> Self {
+        let (w, h) = (screen_width(), screen_height());
+        let scale = (w / LOGICAL_W).min(h / LOGICAL_H);
+        let origin = vec2((w - LOGICAL_W * scale) / 2.0, (h - LOGICAL_H * scale) / 2.0);
+        Screen { scale, origin }
+    }
+
+    pub fn to_window(&self, p: Vec2) -> Vec2 {
+        self.origin + p * self.scale
+    }
+
+    /// Window mouse position in logical coordinates (None outside the game area).
+    pub fn mouse(&self) -> Option<Vec2> {
+        let (x, y) = mouse_position();
+        let p = (vec2(x, y) - self.origin) / self.scale;
+        (p.x >= 0.0 && p.y >= 0.0 && p.x < LOGICAL_W && p.y < LOGICAL_H).then_some(p)
+    }
+
+    /// Draws a sprite with its top-left corner at logical position `at`.
+    pub fn draw(&self, s: &Sprite, at: Vec2) {
+        let dest = s.logical * self.scale;
+        draw_texture_ex(&s.texture, self.to_window(at).x, self.to_window(at).y, WHITE,
+            DrawTextureParams { dest_size: Some(dest), ..Default::default() });
+    }
+}

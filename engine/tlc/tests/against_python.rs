@@ -1,0 +1,42 @@
+//! Cross-checks the Rust decoders against the Python reference extraction
+//! (`extracted/raw/<id>_<type>.bin`). Skipped when the game files are absent.
+
+use std::path::PathBuf;
+use tlc::{Image, ResourceSet};
+
+fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+#[test]
+fn every_record_matches_reference() {
+    let game = root().join("super-solvers-gizmos-gadgets");
+    let raw = root().join("extracted/raw");
+    if !game.exists() || !raw.exists() {
+        eprintln!("game files or reference extraction missing; skipped");
+        return;
+    }
+    let set = ResourceSet::open_dir(&game, "gizmo").unwrap();
+    let mut refs = std::collections::HashMap::new();
+    for e in std::fs::read_dir(&raw).unwrap() {
+        let name = e.unwrap().file_name().into_string().unwrap();
+        let parts: Vec<&str> = name.trim_end_matches(".bin").split('_').collect();
+        if parts.len() == 2 {
+            refs.insert(parts[0].to_string(), name);
+        }
+    }
+    let (mut checked, mut images) = (0, 0);
+    for id in set.ids() {
+        let rec = set.get(id).unwrap();
+        if let Some(f) = refs.get(&id.to_string()) {
+            assert_eq!(rec.data, std::fs::read(raw.join(f)).unwrap(), "resource {id}");
+            checked += 1;
+        }
+        if rec.kind == b'G' {
+            Image::parse(&rec.data).unwrap();
+            images += 1;
+        }
+    }
+    assert!(checked > 1800, "only {checked} compared");
+    assert_eq!(images, 502);
+}

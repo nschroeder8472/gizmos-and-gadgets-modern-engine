@@ -1,0 +1,9 @@
+[package]
+name = "ssg"
+version = "0.1.0"
+edition = "2021"
+description = "Super Solvers: Gizmos & Gadgets engine reimplementation with HD asset support"
+
+[dependencies]
+tlc = { path = "../tlc" }
+macroquad = "0.4"

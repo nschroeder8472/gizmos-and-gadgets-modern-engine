@@ -1,0 +1,23 @@
+# Python
+.venv/
+__pycache__/
+
+# Third-party tools and model weights (large, downloadable)
+tools/
+models/
+
+# Original game files: not ours to redistribute
+super-solvers-gizmos-gadgets/
+
+# Generated outputs
+extracted/
+upscaled/
+work/
+engine/target/
+
+# Reverse-engineering artefacts derived from the original binary
+re/proj/
+re/ssg_flat.exe
+re/*.c
+re/*_log.txt
+re/overlay_map.json
