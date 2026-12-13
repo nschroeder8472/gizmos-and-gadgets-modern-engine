@@ -55,10 +55,10 @@ MANUAL_SITES = {
     '30558': ([0x102c, 0x102d], 'button structs at DS:0x20f0 and DS:0x2110, word 11 (4034:0201)'),
     '08b2e': ([], 'actor frame group + variant, from the run-time actor table (1834:07ad)'),
     '08b4f': ([], 'actor frame group + variant, from the run-time actor table (1834:07ad)'),
-    '240b1': ([], 'id + 1 from the run-time table at DS(22fc):0x6820 (18-byte entries); its source is not found yet'),
-    '240ca': ([], 'id + 2 from the run-time table at DS(22fc):0x6820'),
-    '240e3': ([], 'id + 3 from the run-time table at DS(22fc):0x6820'),
-    '25a81': ([], 'id from the run-time table at DS(22fc):0x6820'),
+    '240b1': ([], 'energy puzzle picture set + 1 (see energy puzzles)'),
+    '240ca': ([], 'energy puzzle picture set + 2 (see energy puzzles)'),
+    '240e3': ([], 'energy puzzle picture set + 3 (see energy puzzles)'),
+    '25a81': ([], 'energy puzzle picture set (see energy puzzles)'),
     '1f2dc': ([], 'the code before this call does not disassemble cleanly; not read yet'),
 }
 # 17ab:0083 takes (offset, segment): segment 0 means a resource id, otherwise it is a far
@@ -182,6 +182,14 @@ def main():
                     continue
                 if w > 0:
                     refs[f'{w:04x}'].append(f'script table DS:{t:#x}')
+    # the "forms of energy" puzzles are stored in code (33cd:1274); each picture set is four
+    # records: id (small frames), id + 1 (large frames), id + 2 and id + 3 (`I`)
+    from dump_energy_puzzles import puzzles
+    for pz in puzzles():
+        for r in pz['right']:
+            base = int(r['set'], 16)
+            for k in range(4):
+                refs[f'{base + k:04x}'].append(f"energy puzzle {pz['puzzle']}")
     # part definitions header: word 4 = palette of the part pictures, word 5 = parts group
     for a in range(0x2f5, 0x304):
         raw = list((ROOT / 'extracted' / 'raw').glob(f'{a:04x}_*.bin'))

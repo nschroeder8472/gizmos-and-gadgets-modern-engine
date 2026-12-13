@@ -181,7 +181,7 @@ status, what refers to it, first text) and `re/index/README.md` (counts per type
 loads not yet resolved, runs of records nothing refers to). The output quotes game text, so
 it is not committed; run both scripts to rebuild it.
 
-Results: 1620 of 1897 records are accounted for, and every load site is either resolved or
+Results: 1750 of 1897 records are accounted for, and every load site is either resolved or
 explained (`MANUAL_SITES` in `index_catalog.py` records what reading each function showed).
 Findings so far:
 
@@ -202,8 +202,19 @@ Findings so far:
 - `2c11:0000` script tables (DS:0x2090, 0x2096, 0x209c, 0x20a2) list the intro animations.
 - `17ab:0083(offset, segment)` loads by id only when the segment is 0; otherwise it takes a
   far pointer into a record already loaded.
-- Still open: the run-time table at DS(22fc):0x6820 (18-byte entries, its first word an id,
-  loaded as id + 1..3), most `I` records, hint texts (`H`), and 277 records nothing refers to
+- The "forms of energy" matching puzzle (module 33cd) keeps its 28 puzzles in code:
+  `33cd:1274(n)` fills them through a jump table with immediate stores.
+  `re/dump_energy_puzzles.py` walks each case and prints the puzzle:
+  - The left column (DS:0xadb8, four 26-byte entries) holds energy forms 0-7: mechanical,
+    light, chemical, electrical, heat, nuclear, potential, kinetic.
+  - The right column (DS:0xad70, four 18-byte entries; the game's 22fc:0x6820) holds picture
+    sets, with word k + 1 set when the picture is an example of form k.
+  - DS:0xae8a holds the number of matches.
+  - A picture set is four records from 0x1098 on: small frames, large frames (87x35) and two
+    `I` records.
+  - Background 0x1093/0x1094. Form explanations (the hints) are the `T` sub-records of 0x1130;
+    the instructions are S 0x1131/0x1132.
+- Still open: most remaining `I` records, hint texts (`H`), and 147 records nothing refers to
   yet (package sprites 0x332/0x343 are set as constants in code, not loaded through a loader).
 
 ## Animation
