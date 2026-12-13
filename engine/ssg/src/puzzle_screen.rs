@@ -5,6 +5,7 @@ use macroquad::prelude::*;
 use crate::assets::Assets;
 use crate::balance::BalanceScreen;
 use crate::energy::EnergyScreen;
+use crate::electricity::ElectricityScreen;
 use crate::force::ForceScreen;
 use crate::magnet::MagnetScreen;
 use crate::gear::GearScreen;
@@ -71,7 +72,7 @@ impl ScriptInput {
 impl PuzzleScreen {
     /// Types this engine can play.
     pub fn playable(t: PuzzleType) -> bool {
-        matches!(t, PuzzleType::Energy | PuzzleType::Gear | PuzzleType::Jigsaw | PuzzleType::Balance | PuzzleType::Force | PuzzleType::Magnet)
+        matches!(t, PuzzleType::Energy | PuzzleType::Gear | PuzzleType::Jigsaw | PuzzleType::Balance | PuzzleType::Force | PuzzleType::Magnet | PuzzleType::Electricity)
     }
 
     pub fn new(assets: &mut Assets, kind: PuzzleType, n: usize) -> Option<Self> {
@@ -82,6 +83,7 @@ impl PuzzleScreen {
             PuzzleType::Balance => Box::new(BalanceScreen::new(assets, n)?),
             PuzzleType::Force => Box::new(ForceScreen::new(assets, n)?),
             PuzzleType::Magnet => Box::new(MagnetScreen::new(assets, n)?),
+            PuzzleType::Electricity => Box::new(ElectricityScreen::new(assets, n)?),
             _ => return None,
         };
         Some(PuzzleScreen { kind, inner })
@@ -344,5 +346,38 @@ impl Puzzle for MagnetScreen {
     }
     fn reset(&mut self) {
         MagnetScreen::reset(self)
+    }
+}
+
+impl Puzzle for ElectricityScreen {
+    fn number(&self) -> usize {
+        self.number
+    }
+    fn outcome(&self) -> Option<Outcome> {
+        self.outcome
+    }
+    fn help(&self) -> &'static str {
+        "click a piece and the board to put it down; with the wire, click two terminals; click a switch's lever, HINT, R reset, Esc leave"
+    }
+    fn update(&mut self, assets: &mut Assets, scr: &Screen, dt: f64) {
+        ElectricityScreen::update(self, assets, scr, dt)
+    }
+    fn tick(&mut self, _assets: &mut Assets, dt: f64) {
+        ElectricityScreen::tick(self, dt)
+    }
+    fn draw(&mut self, assets: &mut Assets, scr: &Screen) {
+        ElectricityScreen::draw(self, assets, scr)
+    }
+    fn click(&mut self, assets: &mut Assets, p: Vec2) {
+        self.press(assets, p)
+    }
+    fn press_enter(&mut self, assets: &mut Assets) {
+        ElectricityScreen::press_enter(self, assets)
+    }
+    fn solve_now(&mut self, assets: &mut Assets) {
+        ElectricityScreen::solve_now(self, assets)
+    }
+    fn reset(&mut self) {
+        ElectricityScreen::reset(self)
     }
 }

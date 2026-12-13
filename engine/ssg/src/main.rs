@@ -28,6 +28,7 @@
 mod anim;
 mod assets;
 mod balance;
+mod electricity;
 mod energy;
 mod exe;
 mod force;

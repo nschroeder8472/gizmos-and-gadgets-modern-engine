@@ -230,7 +230,7 @@ each type's data into puzzles (221 in all); `--json` prints everything.
 | gear | 3b2f | F 0x2002 + n: 23x12 peg grid, u16 count, 20-byte objects | 31 | yes, playable |
 | simple machines | 3938 | F 0x206d + n, 1392 bytes | 20 | no |
 | jigsaw | 3a4a | F 0x209c + n: ten 18-byte piece records; pictures in group 0x2088 + n | 20 | yes, playable |
-| electricity | 3083 | F 0x20bf + n, 280 bytes | 30 | no |
+| electricity | 3083 | F 0x20bf + n, 280 bytes | 30 | yes, playable |
 | balance | 32fe | D 0x211b: u16 count, 42-byte entries (sidebar counts, right-arm stacks) | 32 | yes, playable |
 | magnet | 35bb | D 0x11a1: 30 outline counts, then 320 bytes each of (x, y, direction, horseshoe) outlines | 30 | yes, playable |
 
@@ -408,6 +408,38 @@ from the player's files.
 - **Tests:** pull, push and placement rules; every puzzle can be laid out one magnet at
   a time with the magnets moving after each.
 
+### Electricity puzzle in the engine
+
+`engine/ssg/src/electricity.rs` plays the electricity puzzle (DOS module 3083).
+
+- **Data (`3083:22bf`):** F 0x20bf + n holds 140 words: sidebar counts (battery, bulb,
+  switch, junction, wire), up to 15 piece kinds (5 ends the list), their x and y, then
+  for terminals 0, 1 and 2 of each piece the piece and terminal wired to it (99 = none).
+  Pieces from the data cannot be moved. Hint T 0x20dd + n, instructions T 0x20fb + n.
+- **Terminals (`3083:1f35`):** each kind's terminals have a click box, a wire point, a
+  terminal picture offset (x02 0x20b8 near the top, 0x20b9 otherwise) and a reach; a
+  piece put down with a terminal reaching a free terminal of another piece joins it
+  (`3083:1850`).
+- **Loops (`3083:0129`, `04c7`):** from a piece's terminal 0 the original walks the wires,
+  trying each piece's terminals in turn after the one it came in by, and records every
+  new way back to the piece's other terminal (at most 10). A battery is shorted when a
+  loop through it has no load, or only junctions and batteries all facing the same way.
+  A bulb lights when a loop without an open switch holds a working battery, no loop
+  bypasses it with bare wire, and every battery on its loops faces the same way.
+- **Solved (`3083:2196`):** no battery, bulb or switch left in the sidebar, every bulb
+  lit, every battery and closed switch on a bulb's loops, and opening a switch (or all
+  of them) puts a bulb out. It is checked after a switch is flipped and after a wire is
+  laid or picked up, as in the original. Emptied slots keep their kind, as there.
+- **Controls:** click a sidebar piece and then the board; click a placed piece to take
+  it back; click the spool, a free terminal and another free terminal to lay a wire
+  (any other click on the board puts the wire back); click a wire to pick it up; click a
+  switch's lever to flip it.
+- **Differences:** no sounds or cursor changes over terminals; the wire colour is
+  palette index 1.
+- **Tests:** a loop lights a bulb; an open switch and a bare wire across the bulb put it
+  out; touching terminals join; taking pieces and wires back; every puzzle loads and the
+  first solves with one wire.
+
 ### Puzzle doors
 
 Doors have no puzzle of their own. The puzzle scene (`38e2:0000`, main scene 9) picks
@@ -433,7 +465,7 @@ With Enter on the solved message (DS:0xb144) the player comes out of the other e
 open door always leads to its other end.
 
 The engine follows all of this (`puzzles.rs`, `Warehouse::solve_door`). Only the energy, gear,
-jigsaw, balance, force and magnet puzzles are playable, so the picker draws again when it lands on another type. Solved flags last for the session; the original keeps
+jigsaw, balance, force, magnet and electricity puzzles are playable, so the picker draws again when it lands on another type. Solved flags last for the session; the original keeps
 them with the player.
 
 ## Animation
