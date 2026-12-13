@@ -66,3 +66,18 @@ fn animation_definitions_parse() {
     }
     assert_eq!(defs, 25);
 }
+
+#[test]
+fn fonts_parse() {
+    let game = root().join("super-solvers-gizmos-gadgets");
+    if !game.exists() {
+        eprintln!("game files missing; skipped");
+        return;
+    }
+    let set = ResourceSet::open_dir(&game, "gizmo").unwrap();
+    for id in [0x0009u16, 0x000a] {
+        let f = tlc::Font::parse(&set.get(tlc::ResourceId(id)).unwrap().data).unwrap();
+        assert_eq!(f.height, 9, "font {id:04x}");
+        assert!(f.glyph(b'A').is_some(), "font {id:04x} has letters");
+    }
+}

@@ -6,11 +6,13 @@ pub mod actor;
 pub mod anim;
 pub mod archive;
 pub mod codec;
+pub mod font;
 pub mod lpx;
 pub mod palette;
 
 pub use actor::{AnimDef, Op, Step};
 pub use archive::{Archive, Record, ResourceId, ResourceSet};
+pub use font::Font;
 pub use lpx::Image;
 pub use palette::{Palette, PaletteFragment};
 

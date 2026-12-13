@@ -7,7 +7,7 @@
 //! usage: ssg [game_dir] [hd_dir]
 //!   game_dir  folder with gizmo00N.dat and ssg.exe (default: auto-detect)
 //!   hd_dir    folder of upscaled PNGs (optional)
-//! keys: Enter/Space/click = skip intro, Left/Right = scene, I = replay intro,
+//! keys: Enter/click = next intro page, Space/Esc = skip intro, Left/Right = scene, I = replay intro,
 //!       H = toggle HD, Esc = quit
 //!
 //! Testing hooks: SSG_SHOT=<prefix> saves every viewer scene and exits;
@@ -19,6 +19,7 @@ mod assets;
 mod exe;
 mod intro;
 mod screen;
+mod text;
 
 use std::path::PathBuf;
 
@@ -115,13 +116,17 @@ async fn main() {
         let mode = if assets.use_hd { "HD" } else { "original" };
 
         if let Some(it) = intro.as_mut() {
-            let skip = [KeyCode::Enter, KeyCode::Space, KeyCode::Escape].iter().any(|k| is_key_pressed(*k))
-                || is_mouse_button_pressed(MouseButton::Left);
-            if skip {
+            if is_key_pressed(KeyCode::Space) || is_key_pressed(KeyCode::Escape) {
                 it.skip();
+            } else if is_key_pressed(KeyCode::Enter) || is_mouse_button_pressed(MouseButton::Left) {
+                it.advance();
             }
             // fixed step when recording so frames are reproducible
             let dt = if intro_shot.is_some() { 1.0 / 60.0 } else { get_frame_time().min(0.1) };
+            // recording does not wait 30 s on each page
+            if intro_shot.is_some() && it.key_wait_frames().is_some_and(|f| f > 80) {
+                it.advance();
+            }
             it.update(&mut assets, dt);
             it.draw(&mut assets, &scr);
             if let Some(prefix) = &intro_shot {
