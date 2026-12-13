@@ -28,6 +28,7 @@ use crate::sound::WarehouseMusic;
 
 mod air;
 mod race;
+mod tech;
 mod station;
 use crate::status::{Action as StatusAction, Item as StatusItem, StatusBar};
 
@@ -190,6 +191,12 @@ pub struct Warehouse {
     /// The tube station screen while the player is there.
     station: Option<station::Station>,
     race: Option<race::Race>,
+    /// The Technology Center screen (main state 3).
+    tech: Option<tech::Tech>,
+    /// DS:0x5c10: per area, the colour of the vehicle raced there.
+    area_colors: [u8; 15],
+    /// The Technology Center's sign-in spot was clicked: back to the sign-in screen.
+    pub sign_out: bool,
     /// Morty's vehicle in this area.
     morty_parts: Vec<u16>,
     /// DS:0x4596: per building, the best level won (-1 none).
@@ -350,6 +357,9 @@ impl Warehouse {
             vehicle_bonus: false,
             station: None,
             race: None,
+            tech: None,
+            area_colors: [0; 15],
+            sign_out: false,
             morty_parts: Vec::new(),
             races_won: 0,
             best: { let mut b = [-1i8; 3]; b[(level / 5).min(2)] = (level % 5) as i8 - 1; b },
@@ -568,6 +578,12 @@ impl Warehouse {
 
     /// The mouse over the status bar: scrolling the list, dragging a part to the can.
     pub fn status_mouse(&mut self, assets: &mut Assets, at: Option<Vec2>, pressed: bool, released: bool) {
+        if self.in_tech() {
+            if let Some(p) = at {
+                self.tech_mouse(assets, p, pressed);
+            }
+            return;
+        }
         if self.in_race() {
             if let Some(p) = at.filter(|p| p.y < crate::status::TOP) {
                 self.race_mouse(assets, p, pressed);
@@ -749,6 +765,7 @@ impl Warehouse {
             fresh.message = None;
             fresh.score = self.score;
             fresh.races_won = self.races_won;
+            fresh.area_colors = self.area_colors;
             for (b, old) in fresh.best.iter_mut().zip(self.best) {
                 *b = (*b).max(old);
             }
@@ -890,6 +907,10 @@ impl Warehouse {
             if *left == 0 {
                 self.message = None;
             }
+        }
+        if self.in_tech() {
+            self.tech_frame(assets);
+            return;
         }
         if self.in_race() {
             self.race_frame(assets);
@@ -1149,6 +1170,11 @@ impl Warehouse {
     }
 
     pub fn draw(&mut self, assets: &mut Assets, scr: &Screen) {
+        if self.in_tech() {
+            // full screen, no status bar
+            self.draw_tech(assets, scr);
+            return;
+        }
         let pal = if self.in_race() {
             self.draw_race(assets, scr);
             self.race_palette().unwrap_or_else(|| self.palette.clone())

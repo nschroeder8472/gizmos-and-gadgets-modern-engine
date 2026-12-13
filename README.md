@@ -58,7 +58,7 @@ the working directory for imports.
 | Entity scripts (`S` 1033/1034 player, 103d/103e and 1041/1042 chimps, 1035/1036 banana) | Done: frame sizes plus per-state frame and command lists, format from ArcaneNibble's Win32 `eseq.py`. Frame steps move the entity by `dx` and draw it `dy` below its position |
 | Structured `D`, `L M` group sub-records | Not yet decoded |
 | AI upscale | SeedVR2 7B fp8 through ComfyUI is the chosen model. It turns dithered gradients into smooth tones, keeps text legible and takes about 1 s per screen on the RTX 5090. Images under 16 px fall back to 4x_NMKD-Siax. GAN models (Siax, Remacri, Real-ESRGAN) amplify dithering into texture |
-| Engine | Milestone 2: plays the opening sequence from the original animation scripts with original timing and palette fades, then a scene viewer. Loads the original data files, swaps in the HD pack (H toggles), maps the mouse to 320x200 coordinates. Build with `cd engine && cargo run --release -- [game_dir] [hd_dir]`. Milestone 3: full intro with story text, and the sign-in screen (player list, typing, buttons, `players.dat` in the original format, saved per user). Milestone 4 (in progress): warehouse rooms render from the area maps; the player walks, runs, turns, jumps and crouches, stops at walls, goes through side doors, falls through holes and floor gaps, rides vents and trampolines, takes the green pipe to the tube station and back, walks into puzzle doors and throws bananas; chimps ride around, use doors and holes, knock the player over and stop to eat bananas. All eight puzzle types play, with their sound effects (see Puzzles). Music and sounds play on the intro, sign-in, warehouse and tube station screens. The status bar shows the parts carried (scrolling, recycling by dragging a part to the can), the parts needed, bananas and score, with its sounds. The tube station builds the vehicle (conveyor, platform, paint, recycler, light, terminal). The ground and aircraft races run against Morty, with the board and its signs. Not yet: the Tech Center, paddles, saved progress |
+| Engine | Milestone 2: plays the opening sequence from the original animation scripts with original timing and palette fades, then a scene viewer. Loads the original data files, swaps in the HD pack (H toggles), maps the mouse to 320x200 coordinates. Build with `cd engine && cargo run --release -- [game_dir] [hd_dir]`. Milestone 3: full intro with story text, and the sign-in screen (player list, typing, buttons, `players.dat` in the original format, saved per user). Milestone 4 (in progress): warehouse rooms render from the area maps; the player walks, runs, turns, jumps and crouches, stops at walls, goes through side doors, falls through holes and floor gaps, rides vents and trampolines, takes the green pipe to the tube station and back, walks into puzzle doors and throws bananas; chimps ride around, use doors and holes, knock the player over and stop to eat bananas. All eight puzzle types play, with their sound effects (see Puzzles). Music and sounds play on the intro, sign-in, warehouse and tube station screens. The status bar shows the parts carried (scrolling, recycling by dragging a part to the can), the parts needed, bananas and score, with its sounds. The tube station builds the vehicle (conveyor, platform, paint, recycler, light, terminal). The ground and aircraft races run against Morty, with the board and its signs. The Technology Center shows the vehicles won and picks the building. Not yet: the exit dialog, paddles, saved progress |
 
 ## Format notes (Gizmos & Gadgets, DOS)
 
@@ -256,8 +256,8 @@ The board (`2fcb:0325`, background 0x1076): "1st -" and "2nd -" with the names, 
 0x1089 or 0x108b. A win adds DS:I 0x1071[races won - 1] x 1000 points over 50 frames and
 shows the rank message (x01 0x1070; ranks DS:0x1f7c, scores DS:0x1f9c); a loss shows help
 0x104f. The signs (DS:0x22fe, `2fcb:0573`): rerun race, next level (after a win, below level
-5), workshop (after a loss, back to the tube station), Tech Center, exit. The Tech Center
-and the exit dialog are not done yet.
+5), workshop (after a loss, back to the tube station), Tech Center, exit. The exit dialog
+is not done yet.
 
 The aircraft races (building 2, `3e77:0a23`, loop `3e77:05e3`; their DS:0x399a entries are 0):
 
@@ -282,6 +282,24 @@ The aircraft races (building 2, `3e77:0a23`, loop `3e77:05e3`; their DS:0x399a e
   the tow plane and rope x01 0x24f on paths 0x252 / 0x253 for 58 frames, sound 2 looped)
   and otherwise sinks towards 1.5 as fast as its parts make it.
 - The first over the line wins; then the board as for the ground races.
+
+### Technology Center
+
+Main state 3 (`12e0:0148`), shown after signing in and from the race board's sign: the map
+of Shady Glen where the player picks a building.
+
+- Picture x01 0x1002 with palette 0x1004 and fragment 0xf6; animations 0x1005 and 0x1007
+  (the flags and the wind vane); music 0x1020 with mute list 2.
+- The vehicles won: x01 0x1003 sub 2 + area, at the positions of its subs 0 (x) and 1 (y),
+  for each level up to the building's best (DS:0x4596). Colours 0x53-0x57 become
+  0x20 + 5 x DS:0x5c10[area] + 0..4, the colour of the vehicle raced there (set when the
+  vehicle is finished, `2dee:055d`).
+- Eight hot spots (DS:0x132, 0x16 bytes: x, y, w, h at +2, command at +0x12; the last is
+  tried first). Over one, the label x01 0x101f[command - 3000] follows the mouse with its
+  arrow at the pointer. 3000 (the booth) signs in again (state 2); 3001 automotive, 3002
+  aircraft, 3003 alternative energy go to the level after the building's best
+  (state 4, `12e0:0820`), or show message 0x106e when all five are won.
+- On arrival with all fifteen races won (DS:0x5c0e), message 0x106d.
 
 ### Status bar
 

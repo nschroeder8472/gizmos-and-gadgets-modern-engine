@@ -17,6 +17,7 @@
 //! r/l run, J jump, U up, D down, T throw, W wait, Mx,y a click for one frame; numbers are game frames) in room SSG_WALK_ROOM
 //! ("area,room", 0-based; areas are building * 5 + level), optionally standing at SSG_WALK_AT ("floor,x"), carrying the first SSG_GIVE_PARTS parts (SSG_RACE=best or worst: straight into the race with a built vehicle), saving every 6th frame;
 //! SSG_TRACE_STATES=1 prints every player state change;
+//! SSG_TECH="b0,b1,b2" (with SSG_SHOT_WALK) opens the Technology Center with those best levels won;
 //! SSG_SHOT_ROOMS=<prefix> saves every warehouse room of every level and exits;
 //! SSG_PALETTE_LOG=<file.json> records every (picture, palette) pair drawn, written on exit;
 //! SSG_SOUND_WAV=<dir> writes every sound and each piece of music as WAV files and exits;
@@ -171,6 +172,14 @@ async fn main() {
             wh.player_name = "Ada".into();
             wh.debug_race(&mut assets, v == "worst");
         }
+        if let Ok(v) = std::env::var("SSG_TECH") {
+            // best level won per building, e.g. "4,1,-1"
+            for (b, n) in wh.best.iter_mut().zip(v.split(',')) {
+                *b = n.trim().parse().unwrap_or(-1);
+            }
+            wh.races_won = wh.best.iter().map(|&b| (b + 1).max(0) as u16).sum();
+            wh.open_tech(&mut assets);
+        }
         if let Some((f, x)) = std::env::var("SSG_WALK_AT").ok().and_then(|v| v.split_once(',').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?)))) {
             wh.place_player(f, x);
         }
@@ -260,8 +269,8 @@ async fn main() {
                     let mut wh = Warehouse::new(&mut assets, 0, 1);
                     wh.player_name = p.name.clone();
                     player = Some(p.name);
-                    wh.spawn_player();
-                    wh.start_music(&assets);
+                    // state 2 returns to state 3: the Technology Center
+                    wh.open_tech(&mut assets);
                     warehouse = Some(wh);
                 }
                 Some(Outcome::Quit) => break,
@@ -394,6 +403,12 @@ async fn main() {
                         break;
                     }
                 }
+            }
+            if wh.sign_out {
+                warehouse = None;
+                signin = Some(SignIn::new(&mut assets));
+                next_frame().await;
+                continue;
             }
             if is_key_pressed(KeyCode::Escape) {
                 break;

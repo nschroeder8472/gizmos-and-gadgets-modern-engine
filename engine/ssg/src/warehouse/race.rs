@@ -81,7 +81,7 @@ const NAMES: u16 = 0x243c;
 /// The five signs: rerun, next level, workshop, Tech Center, exit (DS:0x22fe).
 const SIGNS: u16 = 0x22fe;
 
-const RACES: u16 = 15;
+pub(super) const RACES: u16 = 15;
 
 struct Car {
     /// 1 the player, 2 Morty: their bit in the finish mask (DS:0xbb22).
@@ -268,7 +268,7 @@ pub(super) fn path(assets: &Assets, id: u16) -> Vec<(i16, i16, i16)> {
         .unwrap_or_default()
 }
 
-fn apply_fragment(assets: &Assets, pal: &mut Palette, id: u16) {
+pub(super) fn apply_fragment(assets: &Assets, pal: &mut Palette, id: u16) {
     if let Ok(r) = assets.res.get(ResourceId(id)) {
         if r.kind == b'P' {
             if let Ok(f) = PaletteFragment::parse(&r.data) {
@@ -410,6 +410,8 @@ impl Warehouse {
         let building = area / 5;
         let word = |assets: &Assets, t: u16, i: usize| assets.exe.ds_word(t + 2 * i as u16).unwrap_or(0);
         let background = word(assets, BACKGROUNDS, area);
+        // 2dee:055d: DS:0x5c10[area], shown on the Technology Center's map
+        self.area_colors[area] = self.vehicle_color();
         if let Some(m) = self.music.as_mut() {
             m.leave_station();
         }
@@ -740,9 +742,7 @@ impl Warehouse {
                 self.room_music(assets);
                 self.status.redraw();
             }
-            Sign::TechCenter => {
-                self.message = Some(("The Technology Center is not implemented yet.".into(), 3 * 36));
-            }
+            Sign::TechCenter => self.open_tech(assets),
             Sign::Exit => {
                 self.message = Some(("Press Esc to quit.".into(), 3 * 36));
             }
@@ -841,6 +841,14 @@ impl Warehouse {
     }
 }
 
+impl Race {
+    /// The race music and sounds stop (leaving for the Technology Center).
+    pub(super) fn stop_music(&self) {
+        self.music.stop();
+        scene_stop_all();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -885,3 +893,4 @@ mod tests {
         assert_eq!(mask, 1);
     }
 }
+
