@@ -43,6 +43,7 @@ mod puzzle_ui;
 mod puzzles;
 mod screen;
 mod signin;
+mod simple;
 mod text;
 mod warehouse;
 

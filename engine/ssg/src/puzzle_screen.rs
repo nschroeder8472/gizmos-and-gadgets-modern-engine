@@ -8,6 +8,7 @@ use crate::energy::EnergyScreen;
 use crate::electricity::ElectricityScreen;
 use crate::force::ForceScreen;
 use crate::magnet::MagnetScreen;
+use crate::simple::SimpleScreen;
 use crate::gear::GearScreen;
 use crate::jigsaw::JigsawScreen;
 use crate::puzzles::{Outcome, PuzzleType};
@@ -72,7 +73,7 @@ impl ScriptInput {
 impl PuzzleScreen {
     /// Types this engine can play.
     pub fn playable(t: PuzzleType) -> bool {
-        matches!(t, PuzzleType::Energy | PuzzleType::Gear | PuzzleType::Jigsaw | PuzzleType::Balance | PuzzleType::Force | PuzzleType::Magnet | PuzzleType::Electricity)
+        matches!(t, PuzzleType::Energy | PuzzleType::Gear | PuzzleType::Jigsaw | PuzzleType::Balance | PuzzleType::Force | PuzzleType::Magnet | PuzzleType::Electricity | PuzzleType::SimpleMachines)
     }
 
     pub fn new(assets: &mut Assets, kind: PuzzleType, n: usize) -> Option<Self> {
@@ -84,7 +85,7 @@ impl PuzzleScreen {
             PuzzleType::Force => Box::new(ForceScreen::new(assets, n)?),
             PuzzleType::Magnet => Box::new(MagnetScreen::new(assets, n)?),
             PuzzleType::Electricity => Box::new(ElectricityScreen::new(assets, n)?),
-            _ => return None,
+            PuzzleType::SimpleMachines => Box::new(SimpleScreen::new(assets, n)?),
         };
         Some(PuzzleScreen { kind, inner })
     }
@@ -379,5 +380,38 @@ impl Puzzle for ElectricityScreen {
     }
     fn reset(&mut self) {
         ElectricityScreen::reset(self)
+    }
+}
+
+impl Puzzle for SimpleScreen {
+    fn number(&self) -> usize {
+        self.number
+    }
+    fn outcome(&self) -> Option<Outcome> {
+        self.outcome
+    }
+    fn help(&self) -> &'static str {
+        "click a simple machine, click where it belongs on the machine, then CHECK; HINT, R reset, Esc leave"
+    }
+    fn update(&mut self, assets: &mut Assets, scr: &Screen, dt: f64) {
+        SimpleScreen::update(self, assets, scr, dt)
+    }
+    fn tick(&mut self, assets: &mut Assets, dt: f64) {
+        SimpleScreen::tick(self, assets, dt)
+    }
+    fn draw(&mut self, assets: &mut Assets, scr: &Screen) {
+        SimpleScreen::draw(self, assets, scr)
+    }
+    fn click(&mut self, assets: &mut Assets, p: Vec2) {
+        self.press(assets, p)
+    }
+    fn press_enter(&mut self, assets: &mut Assets) {
+        SimpleScreen::press_enter(self, assets)
+    }
+    fn solve_now(&mut self, assets: &mut Assets) {
+        SimpleScreen::solve_now(self, assets)
+    }
+    fn reset(&mut self) {
+        SimpleScreen::reset(self)
     }
 }

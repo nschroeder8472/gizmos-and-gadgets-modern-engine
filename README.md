@@ -228,7 +228,7 @@ each type's data into puzzles (221 in all); `--json` prints everything.
 | energy | 33cd | code: jump table in `33cd:1274` (`re/dump_energy_puzzles.py`) | 28 | yes, playable |
 | force (incline) | 3797 | exe data DS:0x2c62, 30 bytes each, read by `3797:030c` | 30 | yes, playable |
 | gear | 3b2f | F 0x2002 + n: 23x12 peg grid, u16 count, 20-byte objects | 31 | yes, playable |
-| simple machines | 3938 | F 0x206d + n, 1392 bytes | 20 | no |
+| simple machines | 3938 | F 0x206d + n, 1392 bytes | 20 | yes, playable |
 | jigsaw | 3a4a | F 0x209c + n: ten 18-byte piece records; pictures in group 0x2088 + n | 20 | yes, playable |
 | electricity | 3083 | F 0x20bf + n, 280 bytes | 30 | yes, playable |
 | balance | 32fe | D 0x211b: u16 count, 42-byte entries (sidebar counts, right-arm stacks) | 32 | yes, playable |
@@ -440,6 +440,28 @@ from the player's files.
   out; touching terminals join; taking pieces and wires back; every puzzle loads and the
   first solves with one wire.
 
+### Simple machines puzzle in the engine
+
+`engine/ssg/src/simple.rs` plays the simple machines puzzle (DOS module 3938).
+
+- **Data:** F 0x206d + n, 1392 bytes: eight sidebar counts, the machine's x and y, then
+  ten 138-byte parts (x and y of the part filled in, six 22-byte regions with kind 2 =
+  unused, and the simple machine it takes; 8 = none). x01 0x2059 + n holds the machine,
+  the machine glowing and each part filled in. DS:0x3402 holds each kind's sidebar
+  position, count position and hot spot; DS:0x347a/0x348a its animation offset.
+- **Pieces:** x01 0x2050 holds the placed pieces; x01 0x2051 + kind each kind's
+  animation, whose first frame is its sidebar picture. A piece goes down with its top
+  left where it is drawn, inside the board (`3938:0233`); clicking a placed piece picks
+  it up again, topmost first.
+- **CHECK (`3938:054d`):** each piece whose hot spot lies in a region of an unfilled part
+  of its kind plays its animation (40 ticks a frame) and fills the part; the others go
+  back to the sidebar in five steps. All parts filled solves the puzzle.
+- **Hint (`3938:0b59`):** the introduction T 0x2083 for the first three puzzles, then the
+  text from x01 0x2081 for each kind in the sidebar.
+- **Differences:** no sounds; the finished machine glows for a moment instead of being
+  grown back from the middle.
+- **Tests:** every puzzle's sidebar matches its parts; matching by kind and region.
+
 ### Puzzle doors
 
 Doors have no puzzle of their own. The puzzle scene (`38e2:0000`, main scene 9) picks
@@ -464,8 +486,8 @@ When a puzzle is solved, `12e0:0a24` opens both ends:
 With Enter on the solved message (DS:0xb144) the player comes out of the other end. An
 open door always leads to its other end.
 
-The engine follows all of this (`puzzles.rs`, `Warehouse::solve_door`). Only the energy, gear,
-jigsaw, balance, force, magnet and electricity puzzles are playable, so the picker draws again when it lands on another type. Solved flags last for the session; the original keeps
+The engine follows all of this (`puzzles.rs`, `Warehouse::solve_door`). All eight puzzle types are
+playable. Solved flags last for the session; the original keeps
 them with the player.
 
 ## Animation
