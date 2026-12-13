@@ -26,6 +26,7 @@ use crate::player::{st, Event, Input, Player};
 use crate::screen::Screen;
 use crate::sound::WarehouseMusic;
 
+mod air;
 mod race;
 mod station;
 use crate::status::{Action as StatusAction, Item as StatusItem, StatusBar};

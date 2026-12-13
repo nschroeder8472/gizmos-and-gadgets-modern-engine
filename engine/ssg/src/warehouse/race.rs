@@ -1,5 +1,6 @@
 //! The race against Morty (states 10-13: `12e0:0506`, `12e0:0564`, `2fcb:0325`,
-//! `2fcb:0573`), for the ground buildings (`3dd6:0762`).
+//! `2fcb:0573`), for the ground buildings (`3dd6:0762`); the aircraft races are in
+//! [`super::air`].
 //!
 //! Both vehicles follow a path (an `R` record of x, y, frame entries; negative frames are
 //! commands). Each race frame (8 ticks) a vehicle's speed changes (`3dd6:0034`) and it
@@ -253,7 +254,7 @@ fn stats(area: usize, parts: &[(u16, u16)], frames: usize, table: impl Fn(u16, u
     Stats { accel, accel_slow, top, top_slow: top_slow.min(top) }
 }
 
-fn path(assets: &Assets, id: u16) -> Vec<(i16, i16, i16)> {
+pub(super) fn path(assets: &Assets, id: u16) -> Vec<(i16, i16, i16)> {
     assets
         .res
         .get(ResourceId(id))
@@ -341,8 +342,9 @@ pub(super) struct Race {
     palette: Palette,
     /// The player's vehicle in its colour: 0xc1-0xc5 become 0x20 + 5 x colour + 0..4.
     player_palette: Palette,
-    /// Player, Morty.
-    cars: [Car; 2],
+    /// Player, Morty (ground races).
+    cars: Vec<Car>,
+    air: Option<super::air::Air>,
     music: Music,
     stage: Stage,
     finish: u8,
@@ -389,41 +391,75 @@ impl Warehouse {
             .unwrap_or(0)
     }
 
+    /// The race palette with the player's vehicle in its colour: 0xc1-0xc5 become
+    /// 0x20 + 5 x colour + 0..4 (`1473:077e` on its frames).
+    fn recoloured(&self, palette: &Palette) -> Palette {
+        let mut p = palette.clone();
+        let color = self.vehicle_color() as usize;
+        for i in 0..5 {
+            if let Some(&c) = palette.colors.get(0x20 + 5 * color + i) {
+                p.colors[0xc1 + i] = c;
+            }
+        }
+        p
+    }
+
     /// The race door with a complete vehicle (`2dee:12fa`, states 8, 10, 11).
     pub(super) fn start_race(&mut self, assets: &mut Assets, rerun: bool) {
         let area = self.level;
         let building = area / 5;
         let word = |assets: &Assets, t: u16, i: usize| assets.exe.ds_word(t + 2 * i as u16).unwrap_or(0);
         let background = word(assets, BACKGROUNDS, area);
-        if background == 0 {
-            // the aircraft races (building 2) are not done yet
-            self.message = Some(("The aircraft races are not implemented yet.".into(), 4 * 36));
-            return;
-        }
         if let Some(m) = self.music.as_mut() {
             m.leave_station();
         }
         let mut palette = self.station_palette().unwrap_or_else(|| self.palette.clone());
+        let morty: Vec<(u16, u16)> =
+            self.morty_parts.iter().filter_map(|&p| self.part_defs.get(p as usize).map(|d| (d.kind, d.variant))).collect();
+        if background == 0 {
+            // building 2: 3e77:0a23
+            apply_fragment(assets, &mut palette, super::air::PALETTE);
+            apply_fragment(assets, &mut palette, PALETTE);
+            let air = super::air::Air::new(assets, area % 5, &self.vehicle_parts(), &morty, &mut palette);
+            let player_palette = self.recoloured(&palette);
+            let music = Music::load(assets, super::air::MUSIC);
+            music.layers(1);
+            music.play(true);
+            set_scene(Some(Group::load(assets, super::air::SOUNDS)));
+            self.race = Some(Race {
+                area,
+                background,
+                palette,
+                player_palette,
+                cars: Vec::new(),
+                air: Some(air),
+                music,
+                stage: Stage::Start,
+                finish: 0,
+                layers: 1,
+                ticks: 0,
+                won: false,
+                rerun,
+                next_level: false,
+                workshop: false,
+                all_won: false,
+                board_palette: None,
+                text: crate::text::Text::load(assets),
+            });
+            return;
+        }
         apply_fragment(assets, &mut palette, background + 1);
         apply_fragment(assets, &mut palette, PALETTE);
         let (player_frames, morty_frames) = (word(assets, PLAYER_FRAMES, area), word(assets, MORTY_FRAMES, area));
         assets.apply_group_palette(&mut palette, ResourceId(player_frames));
         assets.apply_group_palette(&mut palette, ResourceId(morty_frames));
-        let mut player_palette = palette.clone();
-        let color = self.vehicle_color() as usize;
-        for i in 0..5 {
-            if let Some(&c) = palette.colors.get(0x20 + 5 * color + i) {
-                player_palette.colors[0xc1 + i] = c;
-            }
-        }
+        let player_palette = self.recoloured(&palette);
         let frames = assets.frame_indices(ResourceId(player_frames)).len();
         let table = |t: u16, i: usize| ds_long(assets, t + 4 * i as u16);
         let mine = stats(area, &self.vehicle_parts(), frames, table);
-        let morty: Vec<(u16, u16)> =
-            self.morty_parts.iter().filter_map(|&p| self.part_defs.get(p as usize).map(|d| (d.kind, d.variant))).collect();
         let theirs = stats(area, &morty, frames, table);
         let laps = word(assets, LAPS, area);
-        let cars = [
+        let cars = vec![
             Car::new(1, path(assets, word(assets, PLAYER_PATHS, area)), laps, ResourceId(player_frames), mine),
             Car::new(2, path(assets, word(assets, MORTY_PATHS, area)), laps, ResourceId(morty_frames), theirs),
         ];
@@ -437,6 +473,7 @@ impl Warehouse {
             palette,
             player_palette,
             cars,
+            air: None,
             music,
             stage: Stage::Start,
             finish: 0,
@@ -481,6 +518,12 @@ impl Warehouse {
         let Some(race) = self.race.as_mut() else { return };
         race.ticks += TICKS_PER_FRAME;
         match &mut race.stage {
+            Stage::Start if race.air.is_some() => {
+                if race.ticks >= super::air::START_WAIT {
+                    race.stage = Stage::Running;
+                    race.ticks = 0;
+                }
+            }
             Stage::Start => {
                 let building = race.area / 5;
                 let wait = assets.exe.ds_word(COUNTDOWN + 2 * building as u16).unwrap_or(300);
@@ -509,6 +552,14 @@ impl Warehouse {
                     return;
                 }
                 race.ticks -= RACE_FRAME;
+                if let Some(air) = race.air.as_mut() {
+                    race.music.layers(air.layers);
+                    if let Some(won) = air.frame() {
+                        race.won = won;
+                        self.race_over(assets);
+                    }
+                    return;
+                }
                 race.music.layers(race.layers);
                 let mut mask = race.finish;
                 for car in race.cars.iter_mut() {
@@ -525,6 +576,11 @@ impl Warehouse {
                 // DS:0x3994's mute lists: 2 while the player leads, 3 behind
                 race.layers = if race.cars[0].index < race.cars[1].index { 3 } else { 2 };
                 if mask != 0 {
+                    race.won = match mask {
+                        1 => true,
+                        2 => false,
+                        _ => race.cars[0].speed >= race.cars[1].speed,
+                    };
                     self.race_over(assets);
                 }
             }
@@ -559,12 +615,6 @@ impl Warehouse {
     fn race_over(&mut self, assets: &mut Assets) {
         let Some(race) = self.race.as_mut() else { return };
         scene_stop_all();
-        let [me, morty] = &race.cars;
-        race.won = match race.finish {
-            1 => true,
-            2 => false,
-            _ => me.speed >= morty.speed,
-        };
         race.music.stop();
         let building = race.area / 5;
         if race.won && !race.rerun {
@@ -712,6 +762,10 @@ impl Warehouse {
             return;
         }
         let pal = race.palette.clone();
+        if let Some(air) = race.air.as_ref() {
+            air.draw(assets, scr, &pal, &race.player_palette);
+            return;
+        }
         if let Some(s) = assets.sprite(PicRef::top(race.background), &pal) {
             scr.draw(&s, vec2(0.0, 0.0));
         }
@@ -820,6 +874,7 @@ mod tests {
     fn finish_on_last_lap() {
         let path = vec![(0, 0, 0), (1, 0, 0), (0, 0, -2), (2, 0, 0), (0, 0, -5)];
         let mut car = Car::new(1, path, 1, ResourceId(0), Stats::default());
+        let _ = &car.frames;
         let mut mask = 0;
         assert!(!car.step(&mut mask));
         assert!(!car.step(&mut mask)); // past the line on the first lap
