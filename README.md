@@ -231,7 +231,7 @@ each type's data into puzzles (221 in all); `--json` prints everything.
 | simple machines | 3938 | F 0x206d + n, 1392 bytes | 20 | no |
 | jigsaw | 3a4a | F 0x209c + n: ten 18-byte piece records; pictures in group 0x2088 + n | 20 | yes, playable |
 | electricity | 3083 | F 0x20bf + n, 280 bytes | 30 | no |
-| balance | 32fe | D 0x211b: u16 count, 42-byte entries | 32 | no |
+| balance | 32fe | D 0x211b: u16 count, 42-byte entries (sidebar counts, right-arm stacks) | 32 | yes, playable |
 | magnet | 35bb | D 0x11a1: 30 point counts, then 320 bytes each, starting with (x, y, 0, 0) outline points | 30 | partly |
 
 The modules were matched by their instruction texts (for example T 0x214d "Balance the
@@ -329,6 +329,26 @@ disassembly; the Win32 version differs: it keeps its piece offsets in code and s
 - **Tests:** snapping, merging, pushing a group back onto the board, and all 20 puzzles
   going together.
 
+### Balance puzzle in the engine
+
+`engine/ssg/src/balance.rs` plays the balance puzzle (DOS module 32fe).
+
+- **Data:** D 0x211b: u16 count, then 42 bytes per puzzle: how many weights of each of
+  the six kinds the sidebar holds, then three slots for each right-arm hook (-1 = empty).
+  The kinds' values (1, 2, 3, 4, 5, 10), sidebar places and click regions are at
+  DS:0x25cc; the hook positions for each of the eleven tilts at DS:0x2638; the weights'
+  x offsets at DS:0x27f0. The engine reads these tables from the player's `ssg.exe`.
+- **Pictures:** background 0x2119 with palette 0x211a, scale 0x211e-0x2128 (tilt -5 to
+  5) at (53, 14), stack link 0x211c, empty hook 0x211d, weights 0x2129 (sidebar),
+  0x212a (left arm), 0x212b (right arm), count digits 0x212c. Hints are T 0x212d + n,
+  the instructions T 0x214d.
+- **Rules (`32fe:04f0`):** each side weighs value x distance from the centre. A level
+  scale tips to the heavier side. A tipped scale swings over when its low side is no
+  longer heavier, more slowly the closer the sides are, and comes level when they are
+  equal, which solves the puzzle. The player hangs up to three weights on each left hook
+  and takes back the lowest one by clicking the hook.
+- **Tests:** the reactions, full hooks, and a search showing every puzzle can balance.
+
 ### Puzzle doors
 
 Doors have no puzzle of their own. The puzzle scene (`38e2:0000`, main scene 9) picks
@@ -353,8 +373,8 @@ When a puzzle is solved, `12e0:0a24` opens both ends:
 With Enter on the solved message (DS:0xb144) the player comes out of the other end. An
 open door always leads to its other end.
 
-The engine follows all of this (`puzzles.rs`, `Warehouse::solve_door`). Only the energy, gear and
-jigsaw puzzles are playable, so the picker draws again when it lands on another type. Solved flags last for the session; the original keeps
+The engine follows all of this (`puzzles.rs`, `Warehouse::solve_door`). Only the energy, gear,
+jigsaw and balance puzzles are playable, so the picker draws again when it lands on another type. Solved flags last for the session; the original keeps
 them with the player.
 
 ## Animation

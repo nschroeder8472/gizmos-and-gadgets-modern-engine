@@ -3,6 +3,7 @@
 use macroquad::prelude::*;
 
 use crate::assets::Assets;
+use crate::balance::BalanceScreen;
 use crate::energy::EnergyScreen;
 use crate::gear::GearScreen;
 use crate::jigsaw::JigsawScreen;
@@ -43,15 +44,19 @@ pub enum ScriptInput {
     Click(Vec2),
     Drag(Vec<Vec2>),
     Enter,
+    /// Nothing: lets time pass.
+    Wait,
 }
 
 impl ScriptInput {
-    /// "x,y", "x,y>x2,y2>..." (press at the first point, move through the others) or
-    /// "enter".
+    /// "x,y", "x,y>x2,y2>..." (press at the first point, move through the others),
+    /// "enter" or "-" (wait).
     pub fn parse(s: &str) -> Option<Self> {
         let point = |p: &str| p.split_once(',').and_then(|(a, b)| Some(vec2(a.parse().ok()?, b.parse().ok()?)));
-        if s == "enter" {
-            return Some(ScriptInput::Enter);
+        match s {
+            "enter" => return Some(ScriptInput::Enter),
+            "-" => return Some(ScriptInput::Wait),
+            _ => {}
         }
         let points = s.split('>').map(point).collect::<Option<Vec<_>>>()?;
         match points.len() {
@@ -64,7 +69,7 @@ impl ScriptInput {
 impl PuzzleScreen {
     /// Types this engine can play.
     pub fn playable(t: PuzzleType) -> bool {
-        matches!(t, PuzzleType::Energy | PuzzleType::Gear | PuzzleType::Jigsaw)
+        matches!(t, PuzzleType::Energy | PuzzleType::Gear | PuzzleType::Jigsaw | PuzzleType::Balance)
     }
 
     pub fn new(assets: &mut Assets, kind: PuzzleType, n: usize) -> Option<Self> {
@@ -72,6 +77,7 @@ impl PuzzleScreen {
             PuzzleType::Energy => Box::new(EnergyScreen::new(assets, n)?),
             PuzzleType::Gear => Box::new(GearScreen::new(assets, n)?),
             PuzzleType::Jigsaw => Box::new(JigsawScreen::new(assets, n)?),
+            PuzzleType::Balance => Box::new(BalanceScreen::new(assets, n)?),
             _ => return None,
         };
         Some(PuzzleScreen { kind, inner })
@@ -117,6 +123,7 @@ impl PuzzleScreen {
             ScriptInput::Click(c) => self.inner.click(assets, *c),
             ScriptInput::Drag(points) => self.inner.drag(assets, points),
             ScriptInput::Enter => self.inner.press_enter(assets),
+            ScriptInput::Wait => {}
         }
     }
 
@@ -228,5 +235,38 @@ impl Puzzle for JigsawScreen {
     }
     fn seed(&mut self, seed: u32) {
         self.set_seed(seed)
+    }
+}
+
+impl Puzzle for BalanceScreen {
+    fn number(&self) -> usize {
+        self.number
+    }
+    fn outcome(&self) -> Option<Outcome> {
+        self.outcome
+    }
+    fn help(&self) -> &'static str {
+        "click a weight, then a hook on the left arm; click a hung weight to take it back, HINT, R reset, Esc leave"
+    }
+    fn update(&mut self, assets: &mut Assets, scr: &Screen, dt: f64) {
+        BalanceScreen::update(self, assets, scr, dt)
+    }
+    fn tick(&mut self, assets: &mut Assets, dt: f64) {
+        BalanceScreen::tick(self, assets, dt)
+    }
+    fn draw(&mut self, assets: &mut Assets, scr: &Screen) {
+        BalanceScreen::draw(self, assets, scr)
+    }
+    fn click(&mut self, assets: &mut Assets, p: Vec2) {
+        self.press(assets, p)
+    }
+    fn press_enter(&mut self, assets: &mut Assets) {
+        BalanceScreen::press_enter(self, assets)
+    }
+    fn solve_now(&mut self, assets: &mut Assets) {
+        BalanceScreen::solve_now(self, assets)
+    }
+    fn reset(&mut self) {
+        BalanceScreen::reset(self)
     }
 }

@@ -20,19 +20,21 @@
 //! SSG_SHOT_ROOMS=<prefix> saves every warehouse room of every level and exits;
 //! SSG_PALETTE_LOG=<file.json> records every (picture, palette) pair drawn, written on exit;
 //! SSG_SHOT_PUZZLE=<prefix> opens puzzle SSG_PUZZLE (0-based) of type SSG_PUZZLE_TYPE
-//! (energy or gear, default energy), plays the inputs in SSG_CLICKS (logical coordinates, one
-//! every 10 frames: "x,y" click, "x,y>x2,y2" drag, "enter") and saves a picture after each. A walk capture that enters a closed puzzle door solves the puzzle at once and
-//! goes through the door.
+//! (a type name such as gear or "simple machines", default energy), plays the inputs in
+//! SSG_CLICKS (logical coordinates, one every 10 frames: "x,y" click, "x,y>x2,y2" drag,
+//! "enter", "-" wait) and saves a picture after each. A walk capture that enters a closed
+//! puzzle door solves the puzzle at once and goes through the door.
 
 mod anim;
 mod assets;
+mod balance;
 mod energy;
 mod exe;
 mod gear;
 mod intro;
+mod jigsaw;
 mod player;
 mod players;
-mod jigsaw;
 mod puzzle_screen;
 mod puzzle_ui;
 mod puzzles;
