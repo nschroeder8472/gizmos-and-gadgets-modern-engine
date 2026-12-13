@@ -229,7 +229,7 @@ each type's data into puzzles (221 in all); `--json` prints everything.
 | force (incline) | 3797 | exe data DS:0x2c62, 30 bytes each, read by `3797:030c` | 30 | partly |
 | gear | 3b2f | F 0x2002 + n: 23x12 peg grid, u16 count, 20-byte objects | 31 | yes, playable |
 | simple machines | 3938 | F 0x206d + n, 1392 bytes | 20 | no |
-| jigsaw | 3a4a | F 0x209c + n, 180 bytes | 20 | no |
+| jigsaw | 3a4a | F 0x209c + n: ten 18-byte piece records; pictures in group 0x2088 + n | 20 | yes, playable |
 | electricity | 3083 | F 0x20bf + n, 280 bytes | 30 | no |
 | balance | 32fe | D 0x211b: u16 count, 42-byte entries | 32 | no |
 | magnet | 35bb | D 0x11a1: 30 point counts, then 320 bytes each, starting with (x, y, 0, 0) outline points | 30 | partly |
@@ -304,6 +304,31 @@ Tests:
 - Puzzle 22, an open field, is solved by a chain of small gears.
 - Puzzles 25 and 26 (four racks on an open field) are too large for the search.
 
+### Jigsaw puzzle in the engine
+
+`engine/ssg/src/jigsaw.rs` plays the jigsaw puzzle (DOS module 3a4a, read from the
+disassembly; the Win32 version differs: it keeps its piece offsets in code and snaps at
+20 px).
+
+- **Data:** F 0x209c + n holds ten 18-byte piece records (x, y, width, height, picture
+  pointer, offset of the piece in the finished picture as two bytes, group, placed flag).
+  Group 0x2088 + n holds the piece pictures and, last, the finished picture in colour.
+- **Screen:** background 0x2084 with palette 0x2085, box lid 0x2087 at (5, 82), pieces
+  left (digits 0x204f) at (37, 130). Regions: board (93, 14, 219, 142), box (5, 82, 80,
+  62), HINT (26, 13, 35, 15). The instructions are T 0x20b0; the hint is T 0x20b1 with
+  `%s` replaced by the machine's name from the far pointer table at DS:0x357c.
+- **Rules:** clicking the box takes a random piece that is not on the board (`3a4a:0780`).
+  A held piece stays inside the board. When it is dropped (`3a4a:037d`) and its place in
+  the finished picture is within 10 px of the place another piece implies, it snaps there
+  and the two groups merge (`3a4a:071d`). Its whole group then slides to the new place in
+  5 steps, pushed back inside the board if needed (`3a4a:05b8`). Clicking a piece on the
+  board picks it up; the smallest piece under the pointer wins. The puzzle is solved when
+  every piece shares piece 0's picture origin (`3a4a:08f6`); the coloured machine is then
+  revealed from the top, 5 rows at a time.
+- **Differences:** the held piece is centred under the pointer; there are no sounds.
+- **Tests:** snapping, merging, pushing a group back onto the board, and all 20 puzzles
+  going together.
+
 ### Puzzle doors
 
 Doors have no puzzle of their own. The puzzle scene (`38e2:0000`, main scene 9) picks
@@ -328,8 +353,8 @@ When a puzzle is solved, `12e0:0a24` opens both ends:
 With Enter on the solved message (DS:0xb144) the player comes out of the other end. An
 open door always leads to its other end.
 
-The engine follows all of this (`puzzles.rs`, `Warehouse::solve_door`). Only the energy and
-gear puzzles are playable, so the picker draws again when it lands on another type. Solved flags last for the session; the original keeps
+The engine follows all of this (`puzzles.rs`, `Warehouse::solve_door`). Only the energy, gear and
+jigsaw puzzles are playable, so the picker draws again when it lands on another type. Solved flags last for the session; the original keeps
 them with the player.
 
 ## Animation

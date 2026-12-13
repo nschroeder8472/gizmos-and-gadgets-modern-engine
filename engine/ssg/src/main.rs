@@ -32,7 +32,9 @@ mod gear;
 mod intro;
 mod player;
 mod players;
+mod jigsaw;
 mod puzzle_screen;
+mod puzzle_ui;
 mod puzzles;
 mod screen;
 mod signin;
@@ -160,10 +162,13 @@ async fn main() {
         intro = None;
         let n = std::env::var("SSG_PUZZLE").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
         let t = match std::env::var("SSG_PUZZLE_TYPE").as_deref() {
-            Ok("gear") => puzzles::PuzzleType::Gear,
+            Ok(name) => puzzles::TYPES.iter().copied().find(|t| t.name().eq_ignore_ascii_case(name)).unwrap_or(puzzles::PuzzleType::Energy),
             _ => puzzles::PuzzleType::Energy,
         };
-        puzzle = puzzle_screen::PuzzleScreen::new(&mut assets, t, n).map(|p| (p, None));
+        puzzle = puzzle_screen::PuzzleScreen::new(&mut assets, t, n).map(|mut p| {
+            p.seed(1);
+            (p, None)
+        });
     }
     let clicks: Vec<puzzle_screen::ScriptInput> =
         std::env::var("SSG_CLICKS").unwrap_or_default().split_whitespace().filter_map(puzzle_screen::ScriptInput::parse).collect();
@@ -241,11 +246,11 @@ async fn main() {
         if let Some((pz, door)) = puzzle.as_mut() {
             if walk_shot.is_some() {
                 // a walk capture solves the puzzle and goes through the door
-                pz.solve_and_go_through(&assets);
+                pz.solve_and_go_through(&mut assets);
             } else if puzzle_shot.is_some() {
-                pz.tick(1.0 / 60.0);
+                pz.tick(&mut assets, 1.0 / 60.0);
             } else {
-                pz.update(&assets, &scr, get_frame_time().min(0.1) as f64);
+                pz.update(&mut assets, &scr, get_frame_time().min(0.1) as f64);
             }
             pz.draw(&mut assets, &scr);
             let hud = format!("{} puzzle {}  {mode}   {}", pz.kind().name(), pz.number() + 1, pz.help());
@@ -257,7 +262,7 @@ async fn main() {
                     let k = (frame / 10) as usize;
                     get_screen_data().export_png(&format!("{prefix}_{k:02}.png"));
                     match clicks.get(k - 1) {
-                        Some(c) => pz.script(&assets, c),
+                        Some(c) => pz.script(&mut assets, c),
                         None => break,
                     }
                 }

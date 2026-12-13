@@ -5,12 +5,37 @@ use macroquad::prelude::*;
 use crate::assets::Assets;
 use crate::energy::EnergyScreen;
 use crate::gear::GearScreen;
+use crate::jigsaw::JigsawScreen;
 use crate::puzzles::{Outcome, PuzzleType};
 use crate::screen::Screen;
 
-pub enum PuzzleScreen {
-    Energy(EnergyScreen),
-    Gear(GearScreen),
+/// What main needs from a puzzle screen.
+pub trait Puzzle {
+    fn number(&self) -> usize;
+    fn outcome(&self) -> Option<Outcome>;
+    /// One line of help for the overlay at the top of the window.
+    fn help(&self) -> &'static str;
+    /// Reads the mouse and keyboard, then advances time.
+    fn update(&mut self, assets: &mut Assets, scr: &Screen, dt: f64);
+    /// Advances time only (scripted captures).
+    fn tick(&mut self, assets: &mut Assets, dt: f64);
+    fn draw(&mut self, assets: &mut Assets, scr: &Screen);
+    /// A scripted mouse click.
+    fn click(&mut self, assets: &mut Assets, p: Vec2);
+    /// A scripted drag: press at the first point and move through the others.
+    fn drag(&mut self, _assets: &mut Assets, _points: &[Vec2]) {}
+    fn press_enter(&mut self, assets: &mut Assets);
+    /// Marks the puzzle solved (scripted walk captures).
+    fn solve_now(&mut self, assets: &mut Assets);
+    /// Back to the starting position (R key).
+    fn reset(&mut self) {}
+    /// Makes random choices repeatable (scripted captures).
+    fn seed(&mut self, _seed: u32) {}
+}
+
+pub struct PuzzleScreen {
+    kind: PuzzleType,
+    inner: Box<dyn Puzzle>,
 }
 
 /// A scripted input for captures: a click, a drag (press, move, let go) or Enter.
@@ -39,97 +64,169 @@ impl ScriptInput {
 impl PuzzleScreen {
     /// Types this engine can play.
     pub fn playable(t: PuzzleType) -> bool {
-        matches!(t, PuzzleType::Energy | PuzzleType::Gear)
+        matches!(t, PuzzleType::Energy | PuzzleType::Gear | PuzzleType::Jigsaw)
     }
 
-    pub fn new(assets: &mut Assets, t: PuzzleType, n: usize) -> Option<Self> {
-        match t {
-            PuzzleType::Energy => EnergyScreen::new(assets, n).map(PuzzleScreen::Energy),
-            PuzzleType::Gear => GearScreen::new(assets, n).map(PuzzleScreen::Gear),
-            _ => None,
-        }
+    pub fn new(assets: &mut Assets, kind: PuzzleType, n: usize) -> Option<Self> {
+        let inner: Box<dyn Puzzle> = match kind {
+            PuzzleType::Energy => Box::new(EnergyScreen::new(assets, n)?),
+            PuzzleType::Gear => Box::new(GearScreen::new(assets, n)?),
+            PuzzleType::Jigsaw => Box::new(JigsawScreen::new(assets, n)?),
+            _ => return None,
+        };
+        Some(PuzzleScreen { kind, inner })
     }
 
     pub fn kind(&self) -> PuzzleType {
-        match self {
-            PuzzleScreen::Energy(_) => PuzzleType::Energy,
-            PuzzleScreen::Gear(_) => PuzzleType::Gear,
-        }
+        self.kind
     }
 
     pub fn number(&self) -> usize {
-        match self {
-            PuzzleScreen::Energy(p) => p.number,
-            PuzzleScreen::Gear(p) => p.number,
-        }
+        self.inner.number()
     }
 
     pub fn outcome(&self) -> Option<Outcome> {
-        match self {
-            PuzzleScreen::Energy(p) => p.outcome,
-            PuzzleScreen::Gear(p) => p.outcome,
-        }
+        self.inner.outcome()
     }
 
     pub fn help(&self) -> &'static str {
-        match self {
-            PuzzleScreen::Energy(_) => "click dots to draw lines, HINT, check, Esc leave",
-            PuzzleScreen::Gear(_) => "click a gear to pick it up, click an axle to put it down, drag the crank handle, HINT, R reset, Esc leave",
-        }
+        self.inner.help()
     }
 
-    pub fn update(&mut self, assets: &Assets, scr: &Screen, dt: f64) {
-        match self {
-            PuzzleScreen::Energy(p) => p.update(assets, scr, dt),
-            PuzzleScreen::Gear(p) => {
-                if is_key_pressed(KeyCode::R) {
-                    p.reset();
-                }
-                p.update(assets, scr, dt)
-            }
+    pub fn update(&mut self, assets: &mut Assets, scr: &Screen, dt: f64) {
+        if is_key_pressed(KeyCode::R) {
+            self.inner.reset();
         }
+        self.inner.update(assets, scr, dt)
     }
 
-    pub fn tick(&mut self, dt: f64) {
-        match self {
-            PuzzleScreen::Energy(p) => p.tick(dt),
-            PuzzleScreen::Gear(p) => p.tick(dt),
-        }
+    pub fn tick(&mut self, assets: &mut Assets, dt: f64) {
+        self.inner.tick(assets, dt)
     }
 
     pub fn draw(&mut self, assets: &mut Assets, scr: &Screen) {
-        match self {
-            PuzzleScreen::Energy(p) => p.draw(assets, scr),
-            PuzzleScreen::Gear(p) => p.draw(assets, scr),
-        }
+        self.inner.draw(assets, scr)
     }
 
-    pub fn script(&mut self, assets: &Assets, input: &ScriptInput) {
-        match (self, input) {
-            (PuzzleScreen::Energy(p), ScriptInput::Click(c)) => p.click(assets, *c),
-            (PuzzleScreen::Energy(p), ScriptInput::Enter) => p.press_enter(assets),
-            (PuzzleScreen::Gear(p), ScriptInput::Click(c)) => p.press(assets, *c),
-            (PuzzleScreen::Gear(p), ScriptInput::Drag(points)) => {
-                p.drag_crank(assets, points);
-                p.release();
-                p.show_result(assets);
-            }
-            (PuzzleScreen::Gear(p), ScriptInput::Enter) => p.press_enter(assets),
-            _ => {}
+    pub fn seed(&mut self, seed: u32) {
+        self.inner.seed(seed)
+    }
+
+    pub fn script(&mut self, assets: &mut Assets, input: &ScriptInput) {
+        match input {
+            ScriptInput::Click(c) => self.inner.click(assets, *c),
+            ScriptInput::Drag(points) => self.inner.drag(assets, points),
+            ScriptInput::Enter => self.inner.press_enter(assets),
         }
     }
 
     /// Solves at once and goes through the door (scripted walk captures).
-    pub fn solve_and_go_through(&mut self, assets: &Assets) {
-        match self {
-            PuzzleScreen::Energy(p) => {
-                p.solve_now(assets);
-                p.press_enter(assets);
-            }
-            PuzzleScreen::Gear(p) => {
-                p.solve_now(assets);
-                p.press_enter(assets);
-            }
-        }
+    pub fn solve_and_go_through(&mut self, assets: &mut Assets) {
+        self.inner.solve_now(assets);
+        self.inner.press_enter(assets);
+    }
+}
+
+impl Puzzle for EnergyScreen {
+    fn number(&self) -> usize {
+        self.number
+    }
+    fn outcome(&self) -> Option<Outcome> {
+        self.outcome
+    }
+    fn help(&self) -> &'static str {
+        "click dots to draw lines, HINT, check, Esc leave"
+    }
+    fn update(&mut self, assets: &mut Assets, scr: &Screen, dt: f64) {
+        EnergyScreen::update(self, assets, scr, dt)
+    }
+    fn tick(&mut self, _assets: &mut Assets, dt: f64) {
+        EnergyScreen::tick(self, dt)
+    }
+    fn draw(&mut self, assets: &mut Assets, scr: &Screen) {
+        EnergyScreen::draw(self, assets, scr)
+    }
+    fn click(&mut self, assets: &mut Assets, p: Vec2) {
+        EnergyScreen::click(self, assets, p)
+    }
+    fn press_enter(&mut self, assets: &mut Assets) {
+        EnergyScreen::press_enter(self, assets)
+    }
+    fn solve_now(&mut self, assets: &mut Assets) {
+        EnergyScreen::solve_now(self, assets)
+    }
+}
+
+impl Puzzle for GearScreen {
+    fn number(&self) -> usize {
+        self.number
+    }
+    fn outcome(&self) -> Option<Outcome> {
+        self.outcome
+    }
+    fn help(&self) -> &'static str {
+        "click a gear to pick it up, click an axle to put it down, drag the crank handle, HINT, R reset, Esc leave"
+    }
+    fn update(&mut self, assets: &mut Assets, scr: &Screen, dt: f64) {
+        GearScreen::update(self, assets, scr, dt)
+    }
+    fn tick(&mut self, _assets: &mut Assets, dt: f64) {
+        GearScreen::tick(self, dt)
+    }
+    fn draw(&mut self, assets: &mut Assets, scr: &Screen) {
+        GearScreen::draw(self, assets, scr)
+    }
+    fn click(&mut self, assets: &mut Assets, p: Vec2) {
+        self.press(assets, p)
+    }
+    fn drag(&mut self, assets: &mut Assets, points: &[Vec2]) {
+        self.drag_crank(assets, points);
+        self.release();
+        self.show_result(assets);
+    }
+    fn press_enter(&mut self, assets: &mut Assets) {
+        GearScreen::press_enter(self, assets)
+    }
+    fn solve_now(&mut self, assets: &mut Assets) {
+        GearScreen::solve_now(self, assets)
+    }
+    fn reset(&mut self) {
+        GearScreen::reset(self)
+    }
+}
+
+impl Puzzle for JigsawScreen {
+    fn number(&self) -> usize {
+        self.number
+    }
+    fn outcome(&self) -> Option<Outcome> {
+        self.outcome
+    }
+    fn help(&self) -> &'static str {
+        "click the box for a piece, click to put it down or pick it up again, HINT, R reset, Esc leave"
+    }
+    fn update(&mut self, assets: &mut Assets, scr: &Screen, dt: f64) {
+        JigsawScreen::update(self, assets, scr, dt)
+    }
+    fn tick(&mut self, assets: &mut Assets, dt: f64) {
+        JigsawScreen::tick(self, assets, dt)
+    }
+    fn draw(&mut self, assets: &mut Assets, scr: &Screen) {
+        JigsawScreen::draw(self, assets, scr)
+    }
+    fn click(&mut self, assets: &mut Assets, p: Vec2) {
+        self.press(assets, p)
+    }
+    fn press_enter(&mut self, assets: &mut Assets) {
+        JigsawScreen::press_enter(self, assets)
+    }
+    fn solve_now(&mut self, assets: &mut Assets) {
+        JigsawScreen::solve_now(self, assets)
+    }
+    fn reset(&mut self) {
+        JigsawScreen::reset(self)
+    }
+    fn seed(&mut self, seed: u32) {
+        self.set_seed(seed)
     }
 }
