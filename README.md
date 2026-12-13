@@ -169,6 +169,23 @@ part is carried, one at most. A chimp that knocks the player over takes one of t
 player's parts at random. A chimp eating a banana drops its part (DROP_PART in states
 30/31). Part names, the parts list, and the puzzle rewards are not done yet.
 
+## Resource index
+
+`re/index_resources.py` finds the resource loader (`14ff:000d`) and every function that passes
+its own parameter through to it (22 loaders), then reads the machine code before each of the
+272 calls to recover the id: a constant, a table in the data segment, or a family (`base +`
+variable, such as `0x350 + area`). `re/index_catalog.py` joins that with ids named inside
+other resources (warehouse maps, animation frame groups, part definitions) and runs of ids in
+the data segment, and writes `re/index/resources.tsv` (one row per resource: type, shape,
+status, what refers to it, first text) and `re/index/README.md` (counts per type, families,
+loads not yet resolved, runs of records nothing refers to). The output quotes game text, so
+it is not committed; run both scripts to rebuild it.
+
+First results: 1309 of 1897 records are accounted for. Part definitions name their picture
+(G 0x35-0x2f4) and name text (S records in the same range, e.g. "red paint") by id. Still
+open: the D records 0x3000-0x30c9 (197), 0x114b-0x1156 and most `I` records, and 51 loads
+whose id comes from a register or a structure field.
+
 ## Animation
 - **Timing**: the PIT is set to 1193182 / 8192 = 145.65 Hz. A game frame is 4 ticks (about 36.4 fps). Seconds are converted with `* 146`.
 - **Animation definition** (`A`, also some `S` records), run by `174b:001a`:
