@@ -399,7 +399,7 @@ impl Warehouse {
             self.open_terminal(assets);
         } else if RACE_DOOR.contains(at) {
             if self.vehicle_complete() {
-                self.message = Some(("The race is not implemented yet.".into(), 3 * 36));
+                self.start_race(assets, false);
             } else {
                 self.hint(assets, HINT_NOT_READY);
             }
@@ -501,11 +501,10 @@ impl Warehouse {
                 scr.draw(&s, at);
             }
         }
-        // badges: levels done in each building (DS:0x46 + 2b); the engine knows only the
-        // building being played
+        // badges: the best level won in each building (DS:0x46 + 2b), badge 0 always
         let frames = assets.frame_indices(ResourceId(BADGES));
         for b in 0..3u16 {
-            let done = if b == building { in_building } else { 0 };
+            let done = self.best[b as usize].max(0) as usize;
             let y0 = assets.exe.ds_word(BADGE_Y + 2 * b).unwrap_or(0) as f32;
             for i in 0..=done.min(4) {
                 let x = assets.exe.ds_word(BADGE_X + 2 * i as u16).unwrap_or(0) as f32;

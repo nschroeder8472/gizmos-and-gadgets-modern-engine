@@ -290,6 +290,11 @@ impl Driver {
         self.voices.get(h).and_then(|v| v.as_ref()).is_some_and(|v| v.active)
     }
 
+    /// `1bb4:0c0c`: ticks since the current section started.
+    pub fn ticks(&self, h: Handle) -> u16 {
+        self.voices.get(h).and_then(|v| v.as_ref()).map_or(0, |v| v.ticks)
+    }
+
     /// Channels the sound uses, as a mask.
     pub fn channels(&self, h: Handle) -> u16 {
         self.voices

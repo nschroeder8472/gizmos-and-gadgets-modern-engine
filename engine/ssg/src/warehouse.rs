@@ -26,6 +26,7 @@ use crate::player::{st, Event, Input, Player};
 use crate::screen::Screen;
 use crate::sound::WarehouseMusic;
 
+mod race;
 mod station;
 use crate::status::{Action as StatusAction, Item as StatusItem, StatusBar};
 
@@ -187,6 +188,15 @@ pub struct Warehouse {
     vehicle_bonus: bool,
     /// The tube station screen while the player is there.
     station: Option<station::Station>,
+    race: Option<race::Race>,
+    /// Morty's vehicle in this area.
+    morty_parts: Vec<u16>,
+    /// DS:0x4596: per building, the best level won (-1 none).
+    pub best: [i8; 3],
+    /// DS:0x5c0e: races won in the game.
+    pub races_won: u16,
+    /// DS:0x4562: the player's name, shown on the race board.
+    pub player_name: String,
     /// Banana packages put down at the start, put down again when all are used up.
     banana_packages: usize,
     /// Package the player is picking up.
@@ -225,6 +235,8 @@ struct PartDef {
     /// +0x18: pieces on the vehicle (4 wheels...), each at (+0x1e, +0x26) with draw order
     /// +0x2e (higher first).
     pieces: Vec<(i16, i16, i16)>,
+    /// +0x38: a body's own colour, used in the race when it is not painted.
+    color: u8,
 }
 
 /// What the tube station needs of the area's part record.
@@ -336,6 +348,11 @@ impl Warehouse {
             paint: None,
             vehicle_bonus: false,
             station: None,
+            race: None,
+            morty_parts: Vec::new(),
+            races_won: 0,
+            best: { let mut b = [-1i8; 3]; b[(level / 5).min(2)] = (level % 5) as i8 - 1; b },
+            player_name: String::new(),
             banana_packages: 0,
             picking: None,
             level,
@@ -419,11 +436,19 @@ impl Warehouse {
                 shelf_pic: word(o + 0x12),
                 vehicle_pic: word(o + 0x14),
                 pieces,
+                color: record.get(o + 0x38).copied().unwrap_or(0),
             });
             flags.push(word(o + 0x36));
         }
         self.part_defs = defs;
         self.part_flags = flags;
+        // Morty's vehicle: part numbers after the definitions, ended by -1 (DS:0x6634)
+        let mut at = base + count * PART_DEF_SIZE;
+        self.morty_parts.clear();
+        while at + 2 <= record.len() && word(at) != 0xffff {
+            self.morty_parts.push(word(at));
+            at += 2;
+        }
         let items = self.status_items();
         self.status.reset(&items);
         let counts: Vec<u16> = assets
@@ -542,6 +567,12 @@ impl Warehouse {
 
     /// The mouse over the status bar: scrolling the list, dragging a part to the can.
     pub fn status_mouse(&mut self, assets: &mut Assets, at: Option<Vec2>, pressed: bool, released: bool) {
+        if self.in_race() {
+            if let Some(p) = at.filter(|p| p.y < crate::status::TOP) {
+                self.race_mouse(assets, p, pressed);
+            }
+            return;
+        }
         if self.station.is_some() {
             if let Some(p) = at.filter(|p| p.y < crate::status::TOP) {
                 self.station_mouse(assets, p, pressed, released);
@@ -686,6 +717,11 @@ impl Warehouse {
             let mut fresh = Warehouse::new(assets, self.level, room);
             fresh.message = None;
             fresh.score = self.score;
+            fresh.races_won = self.races_won;
+            for (b, old) in fresh.best.iter_mut().zip(self.best) {
+                *b = (*b).max(old);
+            }
+            fresh.player_name = std::mem::take(&mut self.player_name);
             *self = fresh;
         } else {
             self.room = self.room.min(self.room_count().saturating_sub(1));
@@ -823,6 +859,10 @@ impl Warehouse {
             if *left == 0 {
                 self.message = None;
             }
+        }
+        if self.in_race() {
+            self.race_frame(assets);
+            return;
         }
         self.animate_objects();
         if let Some(back) = self.station_return {
@@ -1078,10 +1118,15 @@ impl Warehouse {
     }
 
     pub fn draw(&mut self, assets: &mut Assets, scr: &Screen) {
-        self.draw_room(assets, scr);
-        self.draw_station(assets, scr);
+        let pal = if self.in_race() {
+            self.draw_race(assets, scr);
+            self.race_palette().unwrap_or_else(|| self.palette.clone())
+        } else {
+            self.draw_room(assets, scr);
+            self.draw_station(assets, scr);
+            self.station_palette().unwrap_or_else(|| self.palette.clone())
+        };
         let items = self.status_items();
-        let pal = self.station_palette().unwrap_or_else(|| self.palette.clone());
         self.status.draw(assets, scr, &pal, &items, scr.mouse());
     }
 

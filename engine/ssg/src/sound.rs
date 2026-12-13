@@ -301,6 +301,11 @@ impl Music {
         }
     }
 
+    /// `1bb4:0c0c`: driver ticks since the music's section started.
+    pub fn ticks(&self) -> u16 {
+        self.handle.map_or(u16::MAX, |h| with(|d, _| d.ticks(h)))
+    }
+
     /// `1cdd:03ef`.
     pub fn stop(&self) {
         if let Some(h) = self.handle {
@@ -708,6 +713,11 @@ impl WarehouseMusic {
         }
         self.station = Some(music);
         scene_play(10, false, 5);
+    }
+
+    /// Leaving the tube station for the race: its music stops.
+    pub fn leave_station(&mut self) {
+        self.station = None;
     }
 
     /// `1cdd:0423` on the tube station's music: list 3 while its terminal is open, else 1.
