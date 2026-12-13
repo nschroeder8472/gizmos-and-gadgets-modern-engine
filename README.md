@@ -260,10 +260,37 @@ Not reproduced yet:
 - the per-picture check animations and sounds (wrong lines flash, then disappear);
 - the pencil and eraser cursors (a frame marks the tool in use).
 
-Which puzzle type each door leads to is not decoded, so every closed puzzle door opens
-the next energy puzzle. A solved door is switched to the open sprite until the level
-reloads. P opens a puzzle from the warehouse. `SSG_SHOT_PUZZLE` captures a scripted
-session (see `main.rs`).
+P opens a puzzle from the warehouse. `SSG_SHOT_PUZZLE` captures a scripted session (see
+`main.rs`).
+
+### Puzzle doors
+
+Doors have no puzzle of their own. The puzzle scene (`38e2:0000`, main scene 9) picks
+one each time the player walks into a closed door:
+- **Type:** chosen at random, `rand() * 8 / 0x8000` (`38e2:01e8`). The order is that of
+  the dispatch at `38e2:00d4`: electricity, simple machines, jigsaw, gear, balance, force,
+  energy, magnet. Puzzle counts per type are at DS:0x3334.
+- **Puzzle:** one of the first three unsolved puzzles of that type, at random. A type with
+  none left is drawn again. Once fewer than five puzzles are unsolved over all types, any
+  puzzle of the type can come up (`38e2:019e`, `38e2:0202`).
+- **Solved flags:** the module's result goes into DS:0x45d0 (8 types x 33 words).
+
+A puzzle door is one end of a passage between a hub room and a side room. Word 9 of the
+static object holds the destination room in its low 4 bits and a pair number from bit 6
+up; the other end is the door in the destination room with the same pair number and kind
+7-11 (`1622:087f`). Kind 7 is closed (collision 0x8), kind 9 open (collision 0x4).
+
+When a puzzle is solved, `12e0:0a24` opens both ends:
+- kind 9, collision 0x4;
+- picture 0x30e (782) in large rooms or 0x33c (828) in small ones.
+
+With Enter on the solved message (DS:0xb144) the player comes out of the other end. An
+open door always leads to its other end.
+
+The engine follows all of this (`puzzles.rs`, `Warehouse::solve_door`). Since only the
+energy puzzle is playable, the picker draws again when it lands on another type, so every
+door gives an energy puzzle for now. Solved flags last for the session; the original keeps
+them with the player.
 
 ## Animation
 - **Timing**: the PIT is set to 1193182 / 8192 = 145.65 Hz. A game frame is 4 ticks (about 36.4 fps). Seconds are converted with `* 146`.

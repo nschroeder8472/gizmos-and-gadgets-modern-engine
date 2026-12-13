@@ -409,23 +409,53 @@ impl Warehouse {
         self.area.as_ref().map(|a| a.rooms.len()).unwrap_or(0)
     }
 
-    /// Opens a solved puzzle door: collision flag 0x8 becomes 0x4 and the door shows the
-    /// open picture of its view (closed doors use sprites 829-831 in small rooms and 783-785
-    /// in large ones; the open door is 828 or 782, object kind 9). Kept until the level is
-    /// reloaded.
-    pub fn open_door(&mut self, room: usize, door: usize) {
-        let Some(area) = self.area.as_mut() else { return };
-        let Some(s) = Rc::make_mut(area).rooms.get_mut(room).and_then(|r| r.statics.get_mut(door)) else { return };
-        if s.coll_flags & coll::CLOSED_DOOR == 0 {
-            return;
+    /// The other end of a puzzle door: the door in its target room (word 9, low 4 bits)
+    /// with the same pair number (word 9 >> 6), as `1622:087f` finds it (kinds 7-11).
+    fn partner_door(&self, room: usize, door: usize) -> Option<(usize, usize)> {
+        let area = self.area.as_ref()?;
+        let target = area.rooms.get(room)?.statics.get(door)?.target as u16;
+        let to = (target & 0xf) as usize;
+        let i = area.rooms.get(to)?.statics.iter().position(|s| (7..12).contains(&s.kind) && (s.target as u16) >> 6 == target >> 6)?;
+        Some((to, i))
+    }
+
+    /// Opens a solved puzzle door and its other end, as `12e0:0a24` does: object kind 7
+    /// becomes 9, collision flag 0x8 becomes 0x4, and the picture becomes the open door of
+    /// the room's view (0x30e = 782 in large rooms, 0x33c = 828 in small ones). Kept until
+    /// the level is reloaded. With `go_through` (Enter on the solved screen, DS:0xb144) the
+    /// player comes out of the other end.
+    pub fn solve_door(&mut self, assets: &mut Assets, room: usize, door: usize, go_through: bool) {
+        let partner = self.partner_door(room, door);
+        for (r, d) in [Some((room, door)), partner].into_iter().flatten() {
+            let large = self.room_kind(r) == Some(ViewKind::Large);
+            let Some(area) = self.area.as_mut() else { return };
+            let Some(s) = Rc::make_mut(area).rooms.get_mut(r).and_then(|r| r.statics.get_mut(d)) else { continue };
+            if s.kind != 7 {
+                continue;
+            }
+            s.kind = 9;
+            s.coll_flags = (s.coll_flags & !coll::CLOSED_DOOR) | coll::OPEN_DOOR;
+            s.sprite = ResourceId(if large { 782 } else { 828 });
         }
-        s.coll_flags = (s.coll_flags & !coll::CLOSED_DOOR) | coll::OPEN_DOOR;
-        s.sprite = ResourceId(match s.sprite.0 {
-            829..=831 => 828,
-            783..=785 => 782,
-            other => other,
-        });
-        s.kind = 9;
+        if go_through {
+            if let (Some((r, d)), Some(mut p)) = (partner, self.player.take()) {
+                self.come_out_of_door(assets, r, d, &mut p);
+                self.player = Some(p);
+            }
+        }
+    }
+
+    /// Moves the player into a room, coming out of one of its doors.
+    fn come_out_of_door(&mut self, assets: &mut Assets, room: usize, door: usize, p: &mut Player) {
+        self.enter_room(assets, room);
+        let Some(view) = self.view() else { return };
+        let (kind, w) = (view.kind, view.script.size(42).0);
+        let Some(d) = self.current().and_then(|r| r.statics.get(door)).cloned() else { return };
+        p.x = d.coll.x as i32 + d.coll.w as i32 / 2 - w / 2 - 4;
+        p.floor = kind.floor_of_rect(d.coll.y);
+        p.y = kind.floor_y(p.floor);
+        p.y_set = false;
+        p.set(st::OUT_OF_OPEN_DOOR);
     }
 
     fn current(&self) -> Option<&Room> {
@@ -783,13 +813,16 @@ impl Warehouse {
                             self.enter_room(assets, room);
                             p.set(if left { st::FALL_IN_L } else { st::FALL_IN_R });
                         }
-                        Some(Pending::Puzzle { open, door }) => {
-                            // A closed door asks for its puzzle; the player comes back out of
+                        Some(Pending::Puzzle { open: true, door }) => match self.partner_door(self.room, door) {
+                            // An open door leads to its other end.
+                            Some((r, d)) => self.come_out_of_door(assets, r, d, p),
+                            None => p.set(st::OUT_OF_OPEN_DOOR),
+                        },
+                        Some(Pending::Puzzle { open: false, door }) => {
+                            // A closed door asks for a puzzle; the player is back in front of
                             // the door when the puzzle screen closes.
-                            if !open {
-                                self.puzzle_request = Some((self.room, door));
-                            }
-                            p.set(if open { st::OUT_OF_OPEN_DOOR } else { st::OUT_OF_CLOSED_DOOR });
+                            self.puzzle_request = Some((self.room, door));
+                            p.set(st::OUT_OF_CLOSED_DOOR);
                         }
                         Some(Pending::Pipe) => {
                             self.station_return = Some(self.room);

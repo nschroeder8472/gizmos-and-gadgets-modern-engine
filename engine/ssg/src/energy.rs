@@ -50,7 +50,9 @@ const CHECK: usize = 4;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Outcome {
-    Solved,
+    /// Solved; `go_through` when the player pressed Enter on the solved message ("Press
+    /// Enter to go through the door"), otherwise they stay in front of the door.
+    Solved { go_through: bool },
     Left,
 }
 
@@ -176,7 +178,7 @@ impl EnergyScreen {
     pub fn click(&mut self, assets: &Assets, p: Vec2) {
         if self.overlay.take().is_some() {
             if self.solved {
-                self.outcome = Some(Outcome::Solved);
+                self.outcome = Some(Outcome::Solved { go_through: false });
             }
             return;
         }
@@ -267,9 +269,26 @@ impl EnergyScreen {
             self.outcome = Some(Outcome::Left);
         }
         if (is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::Space)) && self.overlay.is_some() {
-            self.click(assets, Vec2::ZERO);
+            self.press_enter(assets);
         }
         self.tick(dt);
+    }
+
+    /// Draws every correct line and checks (scripted captures only).
+    pub fn solve_now(&mut self, assets: &Assets) {
+        self.overlay = None;
+        self.lines = (0..4).flat_map(|l| (0..4).map(move |r| (l, r))).filter(|&l| self.correct(l)).collect();
+        self.check(assets);
+    }
+
+    /// Enter: closes a message; on the solved message it goes through the door.
+    pub fn press_enter(&mut self, assets: &Assets) {
+        if self.solved && self.overlay.is_some() {
+            self.overlay = None;
+            self.outcome = Some(Outcome::Solved { go_through: true });
+        } else {
+            self.click(assets, Vec2::ZERO);
+        }
     }
 
     pub fn tick(&mut self, dt: f64) {

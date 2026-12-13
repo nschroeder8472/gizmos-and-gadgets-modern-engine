@@ -118,6 +118,11 @@ pub struct EnergyLayout {
 }
 
 impl Exe {
+    /// Number of puzzles of each type (DS:0x3334, in the order of `puzzles::TYPES`).
+    pub fn puzzle_counts(&self) -> Option<Vec<u16>> {
+        (0..8u16).map(|i| self.ds_word(0x3334 + 2 * i)).collect()
+    }
+
     /// Bytes at a data-segment offset.
     pub fn ds_bytes(&self, off: u16, len: usize) -> Option<&[u8]> {
         let o = self.image_start + DGROUP * 16 + off as usize;
@@ -240,6 +245,7 @@ mod tests {
             let n: u32 = p.right.iter().flatten().map(|(_, m)| m.count_ones()).sum();
             assert_eq!(n, p.matches as u32);
         }
+        assert_eq!(exe.puzzle_counts().unwrap(), [30, 20, 20, 31, 32, 30, 28, 30]);
         let l = exe.energy_layout().expect("layout");
         assert_eq!(l.names[0], "Mechanical Energy");
         assert_eq!((l.dot_left_x, l.dot_right_x, l.picture_x), (180, 219, 224));

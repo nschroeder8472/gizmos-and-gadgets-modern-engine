@@ -21,7 +21,8 @@
 //! SSG_PALETTE_LOG=<file.json> records every (picture, palette) pair drawn, written on exit;
 //! SSG_SHOT_PUZZLE=<prefix> opens energy puzzle SSG_PUZZLE (0-27), plays the clicks in
 //! SSG_CLICKS ("x,y x,y ...", logical coordinates, one every 10 frames) and saves a picture
-//! after each.
+//! after each. A walk capture that enters a closed puzzle door solves the puzzle at once and
+//! goes through the door.
 
 mod anim;
 mod assets;
@@ -30,6 +31,7 @@ mod exe;
 mod intro;
 mod player;
 mod players;
+mod puzzles;
 mod screen;
 mod signin;
 mod text;
@@ -147,7 +149,11 @@ async fn main() {
     }
     let puzzle_shot = std::env::var("SSG_SHOT_PUZZLE").ok();
     let mut puzzle: Option<(energy::EnergyScreen, Option<(usize, usize)>)> = None;
-    let mut energy_next = 0usize;
+    let mut book = puzzles::Book::new(&assets.exe.puzzle_counts().unwrap_or_default());
+    let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u32).unwrap_or(1);
+    let mut puzzle_rng = anim::Rng::new(seed);
+    // Only the energy puzzle is playable so far; the picker draws again on other types.
+    let playable = |t: puzzles::PuzzleType| t == puzzles::PuzzleType::Energy;
     if puzzle_shot.is_some() {
         intro = None;
         let n = std::env::var("SSG_PUZZLE").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
@@ -230,13 +236,17 @@ async fn main() {
         }
 
         if let Some((pz, door)) = puzzle.as_mut() {
-            if puzzle_shot.is_some() {
+            if walk_shot.is_some() {
+                // a walk capture solves the puzzle and goes through the door
+                pz.solve_now(&assets);
+                pz.press_enter(&assets);
+            } else if puzzle_shot.is_some() {
                 pz.tick(1.0 / 60.0);
             } else {
                 pz.update(&assets, &scr, get_frame_time().min(0.1) as f64);
             }
             pz.draw(&mut assets, &scr);
-            let hud = format!("energy puzzle {}  {mode}   click dots to draw, Esc leave", pz.number + 1);
+            let hud = format!("{} puzzle {}  {mode}   click dots to draw, Esc leave", puzzles::PuzzleType::Energy.name(), pz.number + 1);
             draw_rectangle(0.0, 0.0, screen_width(), 26.0, Color::new(0.0, 0.0, 0.0, 0.6));
             draw_text(&hud, 8.0, 19.0, 22.0, WHITE);
             if let Some(prefix) = &puzzle_shot {
@@ -251,10 +261,10 @@ async fn main() {
                 }
             }
             if let Some(out) = pz.outcome {
-                if out == energy::Outcome::Solved {
-                    energy_next += 1;
+                if let energy::Outcome::Solved { go_through } = out {
+                    book.mark_solved(puzzles::PuzzleType::Energy, pz.number);
                     if let (Some(wh), Some((room, d))) = (warehouse.as_mut(), *door) {
-                        wh.open_door(room, d);
+                        wh.solve_door(&mut assets, room, d, go_through);
                     }
                 }
                 puzzle = None;
@@ -264,11 +274,11 @@ async fn main() {
         }
 
         if let Some(wh) = warehouse.as_mut() {
-            if let Some(door) = wh.puzzle_request.take() {
-                puzzle = energy::EnergyScreen::new(&mut assets, energy_next).map(|p| (p, Some(door)));
-            }
-            if is_key_pressed(KeyCode::P) {
-                puzzle = energy::EnergyScreen::new(&mut assets, energy_next).map(|p| (p, None));
+            let request = wh.puzzle_request.take().map(Some).or_else(|| is_key_pressed(KeyCode::P).then_some(None));
+            if let Some(door) = request {
+                if let Some((_, n)) = book.choose(&mut puzzle_rng, playable) {
+                    puzzle = energy::EnergyScreen::new(&mut assets, n).map(|p| (p, door));
+                }
             }
             let (mut level, mut room) = (wh.level, wh.room);
             if is_key_pressed(KeyCode::PageDown) {
