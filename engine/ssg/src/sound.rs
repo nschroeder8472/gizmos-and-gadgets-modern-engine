@@ -710,6 +710,13 @@ impl WarehouseMusic {
         scene_play(10, false, 5);
     }
 
+    /// `1cdd:0423` on the tube station's music: list 3 while its terminal is open, else 1.
+    pub fn station_layers(&self, n: usize) {
+        if let Some(m) = &self.station {
+            m.layers(n);
+        }
+    }
+
     /// `12e0:09aa`: going into a puzzle stops the music.
     pub fn pause(&self) {
         self.music.stop();

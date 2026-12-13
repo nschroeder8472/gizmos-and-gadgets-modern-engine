@@ -14,7 +14,7 @@
 //! SSG_SHOT_INTRO=<prefix> saves the intro every half second and exits when it ends;
 //! SSG_SHOT_SIGNIN=<prefix> saves the sign-in screen with a typed name and exits;
 //! SSG_SHOT_WALK=<prefix> plays the key script SSG_WALK (e.g. "R60 r40 J20 L60": R/L walk,
-//! r/l run, J jump, U up, D down, T throw, W wait; numbers are game frames) in room SSG_WALK_ROOM
+//! r/l run, J jump, U up, D down, T throw, W wait, Mx,y a click for one frame; numbers are game frames) in room SSG_WALK_ROOM
 //! ("area,room", 0-based; areas are building * 5 + level), optionally standing at SSG_WALK_AT ("floor,x"), carrying the first SSG_GIVE_PARTS parts, saving every 6th frame;
 //! SSG_TRACE_STATES=1 prints every player state change;
 //! SSG_SHOT_ROOMS=<prefix> saves every warehouse room of every level and exits;
@@ -349,7 +349,10 @@ async fn main() {
                 }
             };
             let dt = if walk_script.is_some() { warehouse_step() } else { get_frame_time().min(0.1) as f64 };
-            wh.status_mouse(&assets, scr.mouse(), is_mouse_button_pressed(MouseButton::Left), is_mouse_button_released(MouseButton::Left));
+            match walk_script.as_deref().and_then(|s| script_click(s, frame)) {
+                Some(at) => wh.status_mouse(&mut assets, Some(at), true, false),
+                None => wh.status_mouse(&mut assets, scr.mouse(), is_mouse_button_pressed(MouseButton::Left), is_mouse_button_released(MouseButton::Left)),
+            }
             wh.update(&mut assets, keys, dt);
             wh.draw(&mut assets, &scr);
             let who = player.as_deref().map(|p| format!("{p}  ")).unwrap_or_default();
@@ -456,6 +459,9 @@ fn parse_walk(script: &str) -> Vec<(char, u32)> {
         .filter_map(|t| {
             let mut c = t.chars();
             let k = c.next()?;
+            if k == 'M' {
+                return Some(('M', 1));
+            }
             Some((k, c.as_str().parse().ok()?))
         })
         .collect()
@@ -463,6 +469,25 @@ fn parse_walk(script: &str) -> Vec<(char, u32)> {
 
 fn walk_frames(script: &str) -> u32 {
     parse_walk(script).iter().map(|&(_, n)| n).sum::<u32>() + 1
+}
+
+/// A click of a walk script ("Mx,y", one frame) at a given game frame.
+fn script_click(script: &str, frame: u32) -> Option<Vec2> {
+    let mut t = 0;
+    for tok in script.split_whitespace() {
+        let n = match tok.strip_prefix('M') {
+            Some(xy) => {
+                if frame == t {
+                    let (x, y) = xy.split_once(',')?;
+                    return Some(vec2(x.parse().ok()?, y.parse().ok()?));
+                }
+                1
+            }
+            None => tok.get(1..).and_then(|n| n.parse().ok()).unwrap_or(0),
+        };
+        t += n;
+    }
+    None
 }
 
 /// Keys held at a given game frame of a walk script.

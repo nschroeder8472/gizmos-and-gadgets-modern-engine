@@ -55,7 +55,10 @@ pub struct Assets {
     pub base_palette: Palette,
     hd_dir: Option<PathBuf>,
     pub use_hd: bool,
-    cache: HashMap<(PicRef, bool, u64), Sprite>,
+    /// Draws the key colour of unpacked pictures as transparent, as the sprite blitter
+    /// does for the tube station's parts.
+    pub keyed: bool,
+    cache: HashMap<(PicRef, bool, bool, u64), Sprite>,
     anims: HashMap<ResourceId, Option<Rc<AnimDef>>>,
     frames: HashMap<ResourceId, Rc<Vec<usize>>>,
     /// Picture stem -> palettes it was drawn with (by hash).
@@ -84,6 +87,7 @@ impl Assets {
             exe,
             base_palette,
             use_hd: hd_dir.is_some(),
+            keyed: false,
             hd_dir,
             cache: HashMap::new(),
             anims: HashMap::new(),
@@ -181,11 +185,15 @@ impl Assets {
         if let Some(log) = self.palette_log.as_mut().filter(|_| !self.log_suspended) {
             log.entry(pic.file_stem()).or_default().entry(hash).or_insert_with(|| pal.clone());
         }
-        let key = (pic, self.use_hd, hash);
+        let key = (pic, self.use_hd, self.keyed, hash);
         if let Some(s) = self.cache.get(&key) {
             return Some(s.clone());
         }
-        let img = self.decode(pic)?;
+        let mut img = self.decode(pic)?;
+        if self.keyed && img.pixels.iter().all(Option::is_some) {
+            let key = img.key;
+            img.pixels.iter_mut().filter(|p| p.is_some_and(|v| v as u16 == key)).for_each(|p| *p = None);
+        }
         let logical = vec2(img.width as f32, img.height as f32);
         let mut sprite = None;
         if self.use_hd {

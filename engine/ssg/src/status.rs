@@ -108,6 +108,16 @@ impl StatusBar {
         self.name = None;
     }
 
+    /// A part's name over the labels (`1a04:0754`).
+    pub fn show_name(&mut self, name: Vec<u8>) {
+        self.name = Some((name, [false; 3]));
+    }
+
+    /// The numbers changed without their sounds (`12e0:0ace` without flag 4).
+    pub fn sync(&mut self, now: [u32; 3]) {
+        self.shown = Some(now);
+    }
+
     /// The numbers, once per game frame: a changed score or banana count makes its sound.
     pub fn values(&mut self, now: [u32; 3]) {
         if let Some(old) = self.shown {

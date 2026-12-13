@@ -58,7 +58,7 @@ the working directory for imports.
 | Entity scripts (`S` 1033/1034 player, 103d/103e and 1041/1042 chimps, 1035/1036 banana) | Done: frame sizes plus per-state frame and command lists, format from ArcaneNibble's Win32 `eseq.py`. Frame steps move the entity by `dx` and draw it `dy` below its position |
 | Structured `D`, `L M` group sub-records | Not yet decoded |
 | AI upscale | SeedVR2 7B fp8 through ComfyUI is the chosen model. It turns dithered gradients into smooth tones, keeps text legible and takes about 1 s per screen on the RTX 5090. Images under 16 px fall back to 4x_NMKD-Siax. GAN models (Siax, Remacri, Real-ESRGAN) amplify dithering into texture |
-| Engine | Milestone 2: plays the opening sequence from the original animation scripts with original timing and palette fades, then a scene viewer. Loads the original data files, swaps in the HD pack (H toggles), maps the mouse to 320x200 coordinates. Build with `cd engine && cargo run --release -- [game_dir] [hd_dir]`. Milestone 3: full intro with story text, and the sign-in screen (player list, typing, buttons, `players.dat` in the original format, saved per user). Milestone 4 (in progress): warehouse rooms render from the area maps; the player walks, runs, turns, jumps and crouches, stops at walls, goes through side doors, falls through holes and floor gaps, rides vents and trampolines, takes the green pipe to the tube station and back, walks into puzzle doors and throws bananas; chimps ride around, use doors and holes, knock the player over and stop to eat bananas. All eight puzzle types play, with their sound effects (see Puzzles). Music and sounds play on the intro, sign-in, warehouse and tube station screens. The status bar shows the parts carried (scrolling, recycling by dragging a part to the can), the parts needed, bananas and score, with its sounds. Not yet: the vehicle, paddles, tube station menu, saved progress |
+| Engine | Milestone 2: plays the opening sequence from the original animation scripts with original timing and palette fades, then a scene viewer. Loads the original data files, swaps in the HD pack (H toggles), maps the mouse to 320x200 coordinates. Build with `cd engine && cargo run --release -- [game_dir] [hd_dir]`. Milestone 3: full intro with story text, and the sign-in screen (player list, typing, buttons, `players.dat` in the original format, saved per user). Milestone 4 (in progress): warehouse rooms render from the area maps; the player walks, runs, turns, jumps and crouches, stops at walls, goes through side doors, falls through holes and floor gaps, rides vents and trampolines, takes the green pipe to the tube station and back, walks into puzzle doors and throws bananas; chimps ride around, use doors and holes, knock the player over and stop to eat bananas. All eight puzzle types play, with their sound effects (see Puzzles). Music and sounds play on the intro, sign-in, warehouse and tube station screens. The status bar shows the parts carried (scrolling, recycling by dragging a part to the can), the parts needed, bananas and score, with its sounds. The tube station builds the vehicle (conveyor, platform, paint, recycler, light, terminal). Not yet: the race, paddles, saved progress |
 
 ## Format notes (Gizmos & Gadgets, DOS)
 
@@ -128,7 +128,7 @@ as the lower floor before the pixels move. The green pipe leads to the tube stat
 
 Which state each key starts is not decoded from the executable yet; it follows the state
 list in the Win32 notes. Keys: arrows walk, Shift or Ctrl runs, Space jumps, Down crouches,
-Up enters a puzzle door or the green pipe; Down leaves the tube station; Ctrl or Enter throws a banana (farther while running).
+Up enters a puzzle door or the green pipe (and leaves the tube station); Ctrl or Enter throws a banana (farther while running).
 
 ## Chimps and bananas
 
@@ -152,11 +152,15 @@ and eat (states 30/31).
 Per area, `I` record 0x350 + area lists the packages: word 0 is the total, word n the count
 in room n (room 0, the tube station, has none). `D` record 0x2f5 + area holds the part
 definitions (`153f:0000`): word 1 is the count, word 3 the number of kinds of part the
-vehicle needs (those kinds follow from 0x2d), word 5 the picture group of the part icons.
-The 142-byte entries start at 0x33: +0x08 kind (body, wheels, brakes, paint, decal...),
-+0x0a variant, +0x0e 1 if the vehicle needs this kind, +0x10 icon in the icon group, +0x12
-and +0x14 pictures, +0x16 the S record of the name ("4 wheels with metal bushings."),
-+0x1c a linked entry, +0x36 flags (0x4000 marks a recycled part). As in DOS `153f:01b6`, the package ids
+vehicle needs (those kinds follow from 0x2d), word 4 the vehicle's palette fragment, word 5
+the picture group of the part icons, word 6 the paint step k, words 7-10 the first body
+colour of each variant, and the bytes from 0x16 whether each part (by part / 4) can be
+painted. The 142-byte entries follow the kind list, at 0x2d + 2 x word 3: +0x08 kind (body,
+wheels, brakes, paint 0xb, decal...), +0x0a variant, +0x0e 1 if the vehicle needs this kind,
++0x10 icon in the icon group, +0x12 the picture on the shelf, +0x14 the picture on the
+vehicle, +0x16 the S record of the name ("4 wheels with metal bushings."), +0x18 the number
+of pieces (4 at most) with their x at +0x1e, y at +0x26 and drawing order at +0x2e, +0x1c a
+linked entry (always -1), +0x36 flags (0x4000 a recycled part, 0x8000 on the vehicle). As in DOS `153f:01b6`, the package ids
 are a shuffle of 0..total, and ids past the definition count become banana packages.
 
 `1622:0a76` places a package on a shuffled grid spot that does not touch another package,
@@ -171,7 +175,55 @@ all are used up, the original banana packages are placed again in random rooms. 
 chimp crossing a package picks it up (states 28/29). Bananas are moved to another room; a
 part is carried, one at most. A chimp that knocks the player over takes one of the
 player's parts at random. A chimp eating a banana drops its part (DROP_PART in states
-30/31). The vehicle itself and the puzzle rewards are not done yet.
+30/31). A part a chimp takes comes off the vehicle first. The puzzle rewards are not done yet.
+
+### Tube station
+
+Room 0 is the tube station (state 6, `2dee:1a90`). Arriving, the player is seen coming out
+of the tube (animation 0x1b, sequence 1) over the room's picture, with palette fragment
+0x2b and the vehicle's fragment. The sign shows the building's name (picture 0x1f +
+building at 5, 26) and the sector of the level (0x21 + DS:0xb2[level] at 104, 25). The
+shelf on the right holds badges (x01 0x1a), picture i at x DS:0x22e2[i] and y
+DS:0x22ec[building] - 2i for each level done; the engine knows only the current building.
+
+- The conveyor (`2dee:028f`, `0804`) holds the parts carried when the player arrived. Part
+  k stands with its middle at x 160 - 100k (+ 100 x the current index), its bottom at y
+  113, and only x 0x5d-0xe2 is drawn. The arrows at (0x71, 0x23) and (0xad, 0x23), 34 x 14,
+  or Left and Right, move it by one part, 4 pixels a frame; animations 0xc and 0xd turn
+  with the direction (sequence 0 left, 1 right), 0xf and 0x11 run along.
+- Clicking the part in the middle picks it up (`0ee7`); it follows the mouse inside (0, 9)-
+  (319, 154) and its name covers the status bar's labels. Dropped on the platform (0x48,
+  0x75, 0xb4 x 0x30) it goes on the vehicle (`1188`): flag 0x8000, its pieces drawn with
+  the vehicle picture, the highest order first. Dropped on the recycler (0x30, 0x61, 0x2d
+  x 0x29) it is recycled as from the status bar; dropped on the shelf it goes back. A click
+  on a piece of the vehicle takes the part off again (`1330`, `060f`).
+- Paint (kind 0xb) is not put on the vehicle: it recolours the paintable parts
+  (`2dee:01a0`). Of a body's colours base..base + 7k, colour base + j becomes
+  0x20 + 7 x variant + j / k, base being word 7 + part % 4 of the record.
+- When as many needed parts are on the vehicle as the area needs kinds (DS:0x4584 = word
+  3), the light by the race door comes on (`00a6`, animation 0x1d, picture 0x26 at 0x132,
+  0x50; 0x25 off) and 100 points are given once (DS:0x4586), without the score sound.
+- The blue screen (0xed, 0x24, 0x2e x 0x1e) opens the terminal (`1894`); the race door
+  (0x128, 0x6b) starts the race when the vehicle is complete, else shows help 0x1054; the
+  green tube (0xd, 0x22, 0x1e x 0x82) or Up leaves (animation 0x1b, sequence 0), back down
+  the green pipe to the room the player came from.
+- Sounds (x01 0x29): 1 a part picked up or put on, 2 recycling, 3 a part taken off, 4 an
+  arrow, 5 the conveyor running (when neither 4 nor 5 plays), 6 the conveyor stopping, 10
+  on arrival, 12 paint, 13 and 14 the light.
+- Parts are unpacked pictures; the key colour in their header (1) is transparent.
+
+The terminal (`2dee:1894`) grows open with pictures 0x13-0x18 at the places listed at
+DS:0x217c, ending at (18, 9). It fills (0x19, 0x1a, 0x10b x 0x87), (0x4e, 0xf, 0xd6 x 0xa)
+and (0x1a, 0xf, 0x32 x 0xa) with colour 0xda, writes "Level- n" at (0x1a, 0xf) in font 0
+and colour 0xf, and the title centred in the second box. Its x01 record (DS:0x22c4[area])
+holds the diagram's position, the topic count n, the title, n texts, n label pictures, n
+names, the hotspot count and the hotspots (kind, x, y, w, h, 0, topic; kind 1 is a circle
+of radius w). The diagram picture is DS:0x22a6[area]. Clicking a hotspot shows its name and
+text (wrapped at 0x101 pixels from 0x1b, 0x1c); Done (x01 0x19 at 0xf8, 0x8e) goes back to
+the diagram, then closes. The music plays mute list 3 while it is open.
+
+The engine lets only one part of each kind on the vehicle: putting another on takes the
+first off. The race is not done yet.
 
 ### Status bar
 

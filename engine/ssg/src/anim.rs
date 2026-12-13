@@ -67,6 +67,17 @@ impl Actor {
         Actor { def, frames, seq: 0, step: 0, countdown: 0, reload, base: (0, 0), pos: (0, 0), frame: None, hidden: true, finish: Finish::Running }
     }
 
+    /// Starts sequence `seq` from its first step (`174b:030b`, `0285`).
+    pub fn set_sequence(&mut self, seq: usize) {
+        if let Some(s) = self.def.sequences.get(seq) {
+            self.seq = seq;
+            self.reload = s.speed as i32;
+        }
+        self.step = 0;
+        self.countdown = 0;
+        self.finish = Finish::Running;
+    }
+
     /// One game frame (`174b:001a`).
     pub fn tick(&mut self, rng: &mut Rng) {
         if self.finish != Finish::Running {

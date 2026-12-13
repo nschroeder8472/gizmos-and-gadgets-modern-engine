@@ -25,6 +25,8 @@ use crate::assets::{Assets, PicRef};
 use crate::player::{st, Event, Input, Player};
 use crate::screen::Screen;
 use crate::sound::WarehouseMusic;
+
+mod station;
 use crate::status::{Action as StatusAction, Item as StatusItem, StatusBar};
 
 pub use crate::exe::AREA_COUNT;
@@ -176,6 +178,15 @@ pub struct Warehouse {
     status: StatusBar,
     /// First-time help messages already shown (H records).
     hints_shown: Vec<u16>,
+    vehicle: VehicleInfo,
+    /// Needed parts on the vehicle (DS:0x4584).
+    parts_on_vehicle: u32,
+    /// The vehicle's paint (DS:0x4588).
+    paint: Option<u16>,
+    /// The 100 points for a complete vehicle were given (DS:0x4586).
+    vehicle_bonus: bool,
+    /// The tube station screen while the player is there.
+    station: Option<station::Station>,
     /// Banana packages put down at the start, put down again when all are used up.
     banana_packages: usize,
     /// Package the player is picking up.
@@ -205,6 +216,28 @@ struct PartDef {
     icon_width: i32,
     /// +0x16: the S record of the name.
     name: Vec<u8>,
+    /// +0x0a: the variant (for paint, the colour 0-3).
+    variant: u16,
+    /// +0x12: the picture on the tube station's shelf.
+    shelf_pic: u16,
+    /// +0x14: the picture of each piece on the vehicle.
+    vehicle_pic: u16,
+    /// +0x18: pieces on the vehicle (4 wheels...), each at (+0x1e, +0x26) with draw order
+    /// +0x2e (higher first).
+    pieces: Vec<(i16, i16, i16)>,
+}
+
+/// What the tube station needs of the area's part record.
+#[derive(Clone, Debug, Default)]
+struct VehicleInfo {
+    /// Word 4: the vehicle's palette record.
+    palette: u16,
+    /// Word 6: colours per paint step (1 or 2).
+    paint_step: u16,
+    /// Words 7-10: first colour of each body variant (`2dee:01a0`).
+    body_colors: [u16; 4],
+    /// Bytes 0x16..: parts 4n..4n+3 take paint.
+    paintable: Vec<u8>,
 }
 
 /// Part id of a banana package.
@@ -212,13 +245,14 @@ const BANANAS: u16 = 1000;
 const BANANAS_PER_PACKAGE: u32 = 5;
 const START_BANANAS: u32 = 10;
 /// Part definitions per area: D records 0x2f5 + area (word 1 = count, word 3 = kinds needed,
-/// word 5 = icon group; the needed kinds' words from 0x2d; 142-byte entries from 0x33, as
+/// word 5 = icon group; the needed kinds' words from 0x2d, then the 142-byte entries, as
 /// `153f:0000` reads them). Packages per room: I records 0x350 + area (word 0 = total,
 /// word n = room n).
 const PART_DEFS: u16 = 0x2f5;
 const PART_COUNTS: u16 = 0x350;
 const PART_DEF_SIZE: usize = 0x8e;
-const PART_DEF_BASE: usize = 0x33;
+/// The needed kinds start here; the definitions follow them.
+const PART_KINDS: usize = 0x2d;
 /// "You just recycled a part..."
 const HINT_RECYCLED: u16 = 0x1049;
 /// "You've collected all the parts you need for your vehicle!..."
@@ -297,6 +331,11 @@ impl Warehouse {
             score: 0,
             status: StatusBar::new(assets, 0),
             hints_shown: Vec::new(),
+            vehicle: VehicleInfo::default(),
+            parts_on_vehicle: 0,
+            paint: None,
+            vehicle_bonus: false,
+            station: None,
             banana_packages: 0,
             picking: None,
             level,
@@ -346,8 +385,15 @@ impl Warehouse {
         self.status.icon_group = word(10);
         let mut defs = Vec::new();
         let mut flags = Vec::new();
+        let base = PART_KINDS + 2 * self.kinds_needed as usize;
+        self.vehicle = VehicleInfo {
+            palette: word(8),
+            paint_step: word(12),
+            body_colors: [word(14), word(16), word(18), word(20)],
+            paintable: record.get(0x16..PART_KINDS).map(|b| b.to_vec()).unwrap_or_default(),
+        };
         for i in 0..count {
-            let o = PART_DEF_BASE + i * PART_DEF_SIZE;
+            let o = base + i * PART_DEF_SIZE;
             if o + PART_DEF_SIZE > record.len() {
                 break;
             }
@@ -361,7 +407,19 @@ impl Warehouse {
                 .get(ResourceId(word(o + 0x16)))
                 .map(|r| r.data.iter().copied().take_while(|&c| c != 0).collect())
                 .unwrap_or_default();
-            defs.push(PartDef { kind: word(o + 8), needed: word(o + 0xe) != 0, icon, icon_width, name });
+            let n = (word(o + 0x18) as usize).min(4);
+            let pieces = (0..n).map(|j| (word(o + 0x1e + 2 * j) as i16, word(o + 0x26 + 2 * j) as i16, word(o + 0x2e + 2 * j) as i16)).collect();
+            defs.push(PartDef {
+                kind: word(o + 8),
+                needed: word(o + 0xe) != 0,
+                icon,
+                icon_width,
+                name,
+                variant: word(o + 0xa),
+                shelf_pic: word(o + 0x12),
+                vehicle_pic: word(o + 0x14),
+                pieces,
+            });
             flags.push(word(o + 0x36));
         }
         self.part_defs = defs;
@@ -483,7 +541,13 @@ impl Warehouse {
     }
 
     /// The mouse over the status bar: scrolling the list, dragging a part to the can.
-    pub fn status_mouse(&mut self, assets: &Assets, at: Option<Vec2>, pressed: bool, released: bool) {
+    pub fn status_mouse(&mut self, assets: &mut Assets, at: Option<Vec2>, pressed: bool, released: bool) {
+        if self.station.is_some() {
+            if let Some(p) = at.filter(|p| p.y < crate::status::TOP) {
+                self.station_mouse(assets, p, pressed, released);
+                return;
+            }
+        }
         let Some(at) = at else {
             if released {
                 self.status.dragging = None;
@@ -510,7 +574,9 @@ impl Warehouse {
         if i >= self.parts.len() {
             return;
         }
-        let part = self.parts.remove(i);
+        let part = self.parts[i];
+        self.off_vehicle(part);
+        self.parts.remove(i);
         if let Some(f) = self.part_flags.get_mut(part as usize) {
             *f |= 0x4000;
         }
@@ -760,10 +826,10 @@ impl Warehouse {
         }
         self.animate_objects();
         if let Some(back) = self.station_return {
-            self.message = Some(("Tube station: destinations are not implemented yet. Down returns to the building.".into(), 2));
-            if input.down {
+            if self.station_frame(assets, input) {
+                // 2dee:0e4a, state 8: back down the green pipe
+                self.station = None;
                 self.station_return = None;
-                self.message = None;
                 self.enter_room(assets, back);
                 if let Some(p) = self.player.as_mut() {
                     p.set(st::PIPE_DOWN);
@@ -992,6 +1058,7 @@ impl Warehouse {
                         Some(Pending::Pipe) => {
                             self.station_return = Some(self.room);
                             self.enter_room(assets, TUBE_STATION);
+                            self.open_station(assets);
                             p.hidden = true;
                         }
                         None => p.set(st::FORWARD),
@@ -1012,8 +1079,9 @@ impl Warehouse {
 
     pub fn draw(&mut self, assets: &mut Assets, scr: &Screen) {
         self.draw_room(assets, scr);
+        self.draw_station(assets, scr);
         let items = self.status_items();
-        let pal = self.palette.clone();
+        let pal = self.station_palette().unwrap_or_else(|| self.palette.clone());
         self.status.draw(assets, scr, &pal, &items, scr.mouse());
     }
 
@@ -1161,7 +1229,9 @@ impl Warehouse {
                     // The chimp grabs one of the player's parts at random.
                     if !self.parts.is_empty() {
                         let i = self.rng.next() as usize % self.parts.len();
-                        let part = self.parts.remove(i);
+                        let part = self.parts[i];
+                        self.off_vehicle(part);
+                        self.parts.remove(i);
                         if let Some(old) = c.held.replace(part) {
                             self.place_elsewhere(old);
                         }
