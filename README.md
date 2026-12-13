@@ -197,7 +197,8 @@ Findings so far:
 - `3797:100e(a, b, mode)` loads `a + n % 3` and `b + n % 3` (n = DS:0xb124). Its callers pass
   four pairs: D 0x114b/0x114e/0x1151/0x1154 are step scripts (`0x7ffd, x, y, frame, 0`) and
   x01 0x1157-0x1162 their frames, four ramp animations (oil can, sliding disc, sand, paint
-  brush), three variants each. Probably race-track surfaces.
+  brush), three variants each. They belong to the force (incline) puzzle: n is word 0 of the
+  current force puzzle.
 - Part definitions headers: word 4 is the palette of the part pictures, word 5 the parts group.
 - `2c11:0000` script tables (DS:0x2090, 0x2096, 0x209c, 0x20a2) list the intro animations.
 - `17ab:0083(offset, segment)` loads by id only when the segment is 0; otherwise it takes a
@@ -216,6 +217,31 @@ Findings so far:
     the instructions are S 0x1131/0x1132.
 - Still open: most remaining `I` records, hint texts (`H`), and 147 records nothing refers to
   yet (package sprites 0x332/0x343 are set as constants in code, not loaded through a loader).
+
+## Puzzles
+
+There are eight puzzle types, each run by its own overlay module. `re/dump_puzzles.py` splits
+each type's data into puzzles (221 in all); `--json` prints everything.
+
+| type | module | where the puzzles are | puzzles | decoded |
+|---|---|---|---|---|
+| energy | 33cd | code: jump table in `33cd:1274` (`re/dump_energy_puzzles.py`) | 28 | yes |
+| force (incline) | 3797 | exe data DS:0x2c62, 30 bytes each, read by `3797:030c` | 30 | partly |
+| gear | 3b2f | F 0x2002 + n: 23x12 peg grid, u16 count, 20-byte objects | 31 | yes |
+| simple machines | 3938 | F 0x206d + n, 1392 bytes | 20 | no |
+| jigsaw | 3a4a | F 0x209c + n, 180 bytes | 20 | no |
+| electricity | 3083 | F 0x20bf + n, 280 bytes | 30 | no |
+| balance | 32fe | D 0x211b: u16 count, 42-byte entries | 32 | no |
+| magnet | 35bb | D 0x11a1: 30 point counts, then 320 bytes each, starting with (x, y, 0, 0) outline points | 30 | partly |
+
+The modules were matched by their instruction texts (for example T 0x214d "Balance the
+scale.", T 0x11c5 "Arrange the magnets..."). `38e2` draws the "You solved the puzzle"
+screen. Gear objects are (type, anim, x, y, bar length, 5 more words); types follow the
+Win32 tool `gear.py` (small and large gear, bars with and without teeth, crank, four
+buttons), with x = -99 for a gear in the sidebar. Force puzzle words: 0 picks the ramp
+animation variant, 1-8 are on/off switches, 10 is the incline (group 0x1139 + w10).
+The Win32 version keeps most puzzles in code (one switch case per puzzle); field names
+there (reverssg `ssgwin32.exe.c`) are the best guide for the undecoded types.
 
 ## Animation
 - **Timing**: the PIT is set to 1193182 / 8192 = 145.65 Hz. A game frame is 4 ticks (about 36.4 fps). Seconds are converted with `* 146`.
