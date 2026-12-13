@@ -181,7 +181,9 @@ status, what refers to it, first text) and `re/index/README.md` (counts per type
 loads not yet resolved, runs of records nothing refers to). The output quotes game text, so
 it is not committed; run both scripts to rebuild it.
 
-Results: 1553 of 1897 records are accounted for. Findings so far:
+Results: 1620 of 1897 records are accounted for, and every load site is either resolved or
+explained (`MANUAL_SITES` in `index_catalog.py` records what reading each function showed).
+Findings so far:
 
 - Part definitions name their picture (G 0x35-0x2f4) and name text (S records in the same
   range, e.g. "red paint") by id.
@@ -192,8 +194,17 @@ Results: 1553 of 1897 records are accounted for. Findings so far:
   only movie is 0x3000-0x30c9, the scene where Morty wins a race and leaves in his blimp
   (overlay entry `2fcb:0640`: music pair 0x30ca, sound pair 0x108d, delay 0x12, cues at
   DS:0x236c). It then clears the building's word at DS:0x459c.
-- Still open: D 0x114b-0x1156, most `I` records, hint texts (`H`), and 48 loads whose id
-  comes from a register or a structure field.
+- `3797:100e(a, b, mode)` loads `a + n % 3` and `b + n % 3` (n = DS:0xb124). Its callers pass
+  four pairs: D 0x114b/0x114e/0x1151/0x1154 are step scripts (`0x7ffd, x, y, frame, 0`) and
+  x01 0x1157-0x1162 their frames, four ramp animations (oil can, sliding disc, sand, paint
+  brush), three variants each. Probably race-track surfaces.
+- Part definitions headers: word 4 is the palette of the part pictures, word 5 the parts group.
+- `2c11:0000` script tables (DS:0x2090, 0x2096, 0x209c, 0x20a2) list the intro animations.
+- `17ab:0083(offset, segment)` loads by id only when the segment is 0; otherwise it takes a
+  far pointer into a record already loaded.
+- Still open: the run-time table at DS(22fc):0x6820 (18-byte entries, its first word an id,
+  loaded as id + 1..3), most `I` records, hint texts (`H`), and 277 records nothing refers to
+  yet (package sprites 0x332/0x343 are set as constants in code, not loaded through a loader).
 
 ## Animation
 - **Timing**: the PIT is set to 1193182 / 8192 = 145.65 Hz. A game frame is 4 ticks (about 36.4 fps). Seconds are converted with `* 146`.

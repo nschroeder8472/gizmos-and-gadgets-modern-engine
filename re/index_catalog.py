@@ -20,6 +20,54 @@ from dump_area import parse as parse_area  # noqa: E402
 
 FAMILY_MAX = 64
 
+# Loads whose id the scripts cannot recover, worked out by reading the function. Each entry:
+# site -> (ids, note). ids may be empty when the call is not a resource load at all.
+def _r(a, b):
+    return list(range(a, b + 1))
+
+MANUAL_SITES = {
+    '2e51b': (_r(0xdf, 0xe4), 'building picture and palette pair from the table at DS:0x399a'),
+    '1c7dd': (_r(0x1019, 0x101e), 'intro: Morty texts, DS:0x5afe counts up from 0x1019 (2c11:0630)'),
+    '200c9': (_r(0x1089, 0x108c), 'race result sound pair 0x1089 or 0x108b (2fcb:0325)'),
+    '1dfcd': ([0x25], 'constant passed in DX (2dee:00a6)'),
+    '1dfe8': ([0x1d], 'constant passed in SI (2dee:00a6)'),
+    '1fa4d': (_r(0x1f, 0x21), 'warehouse: 0x1f + building (2dee:1a90)'),
+    '1e18b': ([], 'part definitions header word 4: the parts palette (see part headers)'),
+    '054be': ([], 'part definitions field, loaded per part (1536:007c)'),
+    '0547e': ([], 'part definitions header word 5: the parts group (see part headers)'),
+    '066b8': ([], 'item package sprite, set from constants 0x332/0x343 (1622:0a76)'),
+    '067d7': ([], 'item package sprite (1622)'),
+    '0711e': ([], 'item package sprite (1622:0df0)'),
+    '066d2': ([], 'map object sprite (1622:0411), named by the area map'),
+    '06726': ([], 'map object sprite (1622:0411), named by the area map'),
+    '1e1c7': ([], 'map object sprite field (2dee:028f), named by the area map'),
+    '1e3e6': ([], 'map object sprite field (2dee:046d), named by the area map'),
+    '1e621': ([], 'map object sprite field (2dee:070a), named by the area map'),
+    '07840': ([], 'frame group of an animation definition (word 0x0c), see anim refs'),
+    '1c192': ([], 'animation id from a script table (see script tables)'),
+    '04f24': ([], 'inside the movie player 1473:07d9 (see movie range)'),
+    '04f60': ([], 'inside the movie player 1473:07d9 (see movie range)'),
+    '28996': (_r(0x114b, 0x1156), '3797:100e(a, b, mode) loads a + n % 3 (n = DS:0xb124); its 8 near '
+              'callers pass a = 0x114b, 0x114e, 0x1151, 0x1154: step scripts of four ramp animations'),
+    '289bb': (_r(0x1157, 0x1162), '3797:100e: b + n % 3 with b = 0x1157, 0x115a, 0x115d, 0x1160: frames '
+              'of the ramp animations (oil can, sliding disc, sand, paint brush)'),
+    '1df56': (_r(0x13, 0x15), 'sign-in: loop loading 0x13 + i (2caa:13f6)'),
+    '30558': ([0x102c, 0x102d], 'button structs at DS:0x20f0 and DS:0x2110, word 11 (4034:0201)'),
+    '08b2e': ([], 'actor frame group + variant, from the run-time actor table (1834:07ad)'),
+    '08b4f': ([], 'actor frame group + variant, from the run-time actor table (1834:07ad)'),
+    '240b1': ([], 'id + 1 from the run-time table at DS(22fc):0x6820 (18-byte entries); its source is not found yet'),
+    '240ca': ([], 'id + 2 from the run-time table at DS(22fc):0x6820'),
+    '240e3': ([], 'id + 3 from the run-time table at DS(22fc):0x6820'),
+    '25a81': ([], 'id from the run-time table at DS(22fc):0x6820'),
+    '1f2dc': ([], 'the code before this call does not disassemble cleanly; not read yet'),
+}
+# 17ab:0083 takes (offset, segment): segment 0 means a resource id, otherwise it is a far
+# pointer into a record already in memory, so these calls load nothing.
+POINTER_LOADER = 'FUN_17ab_0083'
+# Script tables (run by 2c11:0000): u16 count, far pointer to count far pointers to word
+# lists. A positive word starts that animation; -2 n waits n frames; -1 ends the list.
+SCRIPT_TABLES = (0x2090, 0x2096, 0x209c, 0x20a2)
+
 def load_manifest():
     m = [r for r in json.load(open(ROOT / 'extracted' / 'manifest.json')) if re.fullmatch(r'[0-9a-f]{4}', r['id'])]
     return {r['id']: r for r in m}
@@ -46,10 +94,17 @@ def main():
     man = load_manifest()
     refs = defaultdict(list)
     dynamic = []
+    notes = []
     families = []
     for line in open(IDX / 'resource_loads.tsv', encoding='utf-8').read().splitlines()[1:]:
         site, func, loader, kind, value, detail, ids = (line.split('\t') + [''] * 7)[:7]
-        if kind in ('const', 'table', 'sound pair', 'range'):
+        if site in MANUAL_SITES:
+            for i in MANUAL_SITES[site][0]:
+                refs[f'{i:04x}'].append(f'code {func} (read by hand)')
+            notes.append((site, func, MANUAL_SITES[site][1]))
+        elif loader == POINTER_LOADER and kind not in ('passthrough', 'const'):
+            notes.append((site, func, 'pointer into a loaded record, not a load'))
+        elif kind in ('const', 'table', 'sound pair', 'range'):
             note = {'table': f' (table DS:{value})', 'sound pair': ' (sound, per device)',
                     'range': f' (movie {value} {detail})'}.get(kind, '')
             for i in ids.split():
@@ -108,6 +163,32 @@ def main():
                 rid = f'{w:04x}'
                 if 0x30 <= w < 0x400 and man.get(rid, {}).get('type') in ('G', 'S'):
                     refs[rid].append(f'part def {a:04x}')
+    exe0 = (ROOT / 're' / 'ssg_flat.exe').read_bytes()
+    img0 = exe0[struct.unpack_from('<H', exe0, 8)[0] * 16:]
+    for t in SCRIPT_TABLES:
+        p = 0xEA7 * 16 + t
+        count, off, seg = struct.unpack_from('<HHH', img0, p)
+        for i in range(count):
+            lo, ls = struct.unpack_from('<HH', img0, seg * 16 + off + 4 * i)
+            q, n = ls * 16 + lo, 0
+            while n < 64:
+                w = struct.unpack_from('<h', img0, q)[0]
+                q += 2
+                n += 1
+                if w == -1:
+                    break
+                if w == -2:
+                    q += 2
+                    continue
+                if w > 0:
+                    refs[f'{w:04x}'].append(f'script table DS:{t:#x}')
+    # part definitions header: word 4 = palette of the part pictures, word 5 = parts group
+    for a in range(0x2f5, 0x304):
+        raw = list((ROOT / 'extracted' / 'raw').glob(f'{a:04x}_*.bin'))
+        if raw:
+            w = struct.unpack_from('<6H', raw[0].read_bytes(), 0)
+            refs[f'{w[4]:04x}'].append(f'part header {a:04x} (palette)')
+            refs[f'{w[5]:04x}'].append(f'part header {a:04x} (group)')
     # runs of words in the exe's data segment that name resources of archives 1-3
     # (ids >= 0x1000 are distinctive enough; archive 0 ids are not)
     exe = (ROOT / 're' / 'ssg_flat.exe').read_bytes()
@@ -178,6 +259,11 @@ def main():
             'its function.', '', '| site | function | loader | kind | detail |', '|---|---|---|---|---|']
     for site, func, loader, kind, detail in dynamic:
         out.append(f'| {site} | {func} | {loader} | {kind} | `{detail}` |')
+    out += ['', '## Loads explained by hand', '',
+            'Loads whose id the scripts cannot follow, with what reading the function showed.', '',
+            '| site | function | note |', '|---|---|---|']
+    for site, func, note in notes:
+        out.append(f'| {site} | {func} | {note} |')
     out += ['', '## Unreferenced runs', '',
             'Runs of three or more consecutive records of one type that nothing refers to yet: the '
             'next places to look. `text` is the first record\'s text, when it has any.', '',
@@ -198,7 +284,8 @@ def main():
                        f"| {r['shape']} | {r['text'].replace('|', '/')} |")
     (IDX / 'README.md').write_text('\n'.join(out) + '\n', encoding='utf-8')
     tot = Counter(r['status'] for r in rows)
-    print(len(rows), 'resources', dict(tot), len(families), 'families', len(dynamic), 'unresolved loads')
+    print(len(rows), 'resources', dict(tot), len(families), 'families', len(dynamic), 'unresolved loads',
+          len(notes), 'explained by hand')
 
 if __name__ == '__main__':
     main()
