@@ -58,7 +58,7 @@ the working directory for imports.
 | Entity scripts (`S` 1033/1034 player, 103d/103e and 1041/1042 chimps, 1035/1036 banana) | Done: frame sizes plus per-state frame and command lists, format from ArcaneNibble's Win32 `eseq.py`. Frame steps move the entity by `dx` and draw it `dy` below its position |
 | Structured `D`, `L M` group sub-records | Not yet decoded |
 | AI upscale | SeedVR2 7B fp8 through ComfyUI is the chosen model. It turns dithered gradients into smooth tones, keeps text legible and takes about 1 s per screen on the RTX 5090. Images under 16 px fall back to 4x_NMKD-Siax. GAN models (Siax, Remacri, Real-ESRGAN) amplify dithering into texture |
-| Engine | Milestone 2: plays the opening sequence from the original animation scripts with original timing and palette fades, then a scene viewer. Loads the original data files, swaps in the HD pack (H toggles), maps the mouse to 320x200 coordinates. Build with `cd engine && cargo run --release -- [game_dir] [hd_dir]`. Milestone 3: full intro with story text, and the sign-in screen (player list, typing, buttons, `players.dat` in the original format, saved per user). Milestone 4 (in progress): warehouse rooms render from the area maps; the player walks, runs, turns, jumps and crouches, stops at walls, goes through side doors, falls through holes and floor gaps, rides vents and trampolines, takes the green pipe to the tube station and back, walks into puzzle doors and throws bananas; chimps ride around, use doors and holes, knock the player over and stop to eat bananas. Not yet: puzzles, parts, paddles, tube station menu, banana count, sound |
+| Engine | Milestone 2: plays the opening sequence from the original animation scripts with original timing and palette fades, then a scene viewer. Loads the original data files, swaps in the HD pack (H toggles), maps the mouse to 320x200 coordinates. Build with `cd engine && cargo run --release -- [game_dir] [hd_dir]`. Milestone 3: full intro with story text, and the sign-in screen (player list, typing, buttons, `players.dat` in the original format, saved per user). Milestone 4 (in progress): warehouse rooms render from the area maps; the player walks, runs, turns, jumps and crouches, stops at walls, goes through side doors, falls through holes and floor gaps, rides vents and trampolines, takes the green pipe to the tube station and back, walks into puzzle doors and throws bananas; chimps ride around, use doors and holes, knock the player over and stop to eat bananas. All eight puzzle types play, with their sound effects (see Puzzles). Not yet: parts, paddles, tube station menu, banana count, music and sounds outside the puzzles |
 
 ## Format notes (Gizmos & Gadgets, DOS)
 
@@ -257,7 +257,7 @@ rules follow the Win32 version:
 - Check passes when every line is right and all matches are drawn; the solved text is S 0x2000.
 
 Not reproduced yet:
-- the per-picture check animations and sounds (wrong lines flash, then disappear);
+- the per-picture check animations and their sounds (wrong lines flash, then disappear);
 - the pencil and eraser cursors (a frame marks the tool in use).
 
 P opens a puzzle from the warehouse. `SSG_SHOT_PUZZLE` captures a scripted session (see
@@ -296,7 +296,7 @@ Differences from the original:
   game frame.
 - A held gear is drawn centred under the pointer; the original keeps the pointer at the
   picture's corner. Where the gear lands relative to the picture is the same.
-- There are no sounds yet, and drawing is not clipped to the board.
+- Drawing is not clipped to the board.
 
 Tests:
 - Puzzle 1 is solved by putting the large gear on its axle, and not without it.
@@ -325,7 +325,7 @@ disassembly; the Win32 version differs: it keeps its piece offsets in code and s
   board picks it up; the smallest piece under the pointer wins. The puzzle is solved when
   every piece shares piece 0's picture origin (`3a4a:08f6`); the coloured machine is then
   revealed from the top, 5 rows at a time.
-- **Differences:** the held piece is centred under the pointer; there are no sounds.
+- **Differences:** the held piece is centred under the pointer.
 - **Tests:** snapping, merging, pushing a group back onto the board, and all 20 puzzles
   going together.
 
@@ -375,7 +375,7 @@ tables are read from the player's `ssg.exe`.
 - **Pictures:** these groups store their pictures as `P` sub-records with raw (version 0)
   LPX data, whose key colour marks the background. The frame lister and the decoder
   handle both.
-- **Differences:** the ball is not clipped as it drops into a hole; no sounds.
+- **Differences:** the ball is not clipped as it drops into a hole.
 - **Tests:** every puzzle has a solving setting; shot paths; tool script parsing.
 
 ### Magnet puzzle in the engine
@@ -403,7 +403,7 @@ from the player's files.
   4 pixels; bars match either way round.
 - **Controls:** click a sidebar magnet or one on the table to hold it, ROTATE (or the
   right button) turns it, click the table to put it down or the sidebar to put it back.
-- **Differences:** no sounds; the pointer is not moved to the magnet's corner, the
+- **Differences:** the pointer is not moved to the magnet's corner, the
   magnet keeps its place under the pointer instead.
 - **Tests:** pull, push and placement rules; every puzzle can be laid out one magnet at
   a time with the magnets moving after each.
@@ -434,7 +434,7 @@ from the player's files.
   it back; click the spool, a free terminal and another free terminal to lay a wire
   (any other click on the board puts the wire back); click a wire to pick it up; click a
   switch's lever to flip it.
-- **Differences:** no sounds or cursor changes over terminals; the wire colour is
+- **Differences:** no cursor changes over terminals; the wire colour is
   palette index 1.
 - **Tests:** a loop lights a bulb; an open switch and a bare wire across the bulb put it
   out; touching terminals join; taking pieces and wires back; every puzzle loads and the
@@ -458,9 +458,54 @@ from the player's files.
   back to the sidebar in five steps. All parts filled solves the puzzle.
 - **Hint (`3938:0b59`):** the introduction T 0x2083 for the first three puzzles, then the
   text from x01 0x2081 for each kind in the sidebar.
-- **Differences:** no sounds; the finished machine glows for a moment instead of being
+- **Differences:** the finished machine glows for a moment instead of being
   grown back from the middle.
 - **Tests:** every puzzle's sidebar matches its parts; matching by kind and region.
+
+### Puzzle sounds in the engine
+
+Each puzzle module loads one sound group (`3924:0020`, thunk `1e65:0020`): 0x11c6 balance,
+0x11c8 gear, 0x11ca simple machines and jigsaw, 0x11cc electricity, 0x11ce force, 0x11d0
+magnet, 0x11d2 energy. Like every sound record it is a pair: the id is the PC speaker
+version, id + 1 the AdLib (OPL2) version, which the engine plays. Each sub-record is a
+`BMF\x1a` file (`tlc::bmf`), played by a port of the AdLib driver in segment 1bb4:
+
+- The driver runs on every second timer tick, 1193182 / 8192 / 2 = 72.8 Hz.
+- Header: +0x0e channel flags (4 bytes per channel, bit 7 = used), +0x52 section count
+  with (start, next, transpose) words, then the instrument count and offsets to 11-byte
+  instruments (modulator 0x20/0x40/0x60/0x80/0xe0, the 0xc0 byte, carrier registers).
+- Events, each followed by a delay byte (0xff: a word follows): `8c` key off, `9c`-`bc`
+  note and level (the level goes to the carrier's 0x40 register), `cc`-`dc` program
+  change, `ec` pitch bend, `ff` meta (type 1 ends the section). The note is note +
+  transpose + bend - 12, clamped to 0..0x5f, through the F-number table at DS:0x1852.
+- Rhythm mode is on: channels 6-10 are bass drum, snare, tom, cymbal and hi-hat.
+
+The puzzle code calls play (`1e65:00ae`, index and priority), loop (`00cb`), stop (`00e8`),
+stop all (`00fc`), set transpose (`0124`, the balance swing) and wait (`005b`). A new sound
+takes the channels of lower-priority sounds; channels held at equal or higher priority
+keep playing and the newcomer is not heard on them. `38e2:0299` plays one of four
+fanfares at random when a puzzle is solved, and `38e2:03bf` then plays the score tick
+four times. Every module also has a hint and an exit sound:
+
+| group | hint | exit | fanfares | score tick |
+|---|---|---|---|---|
+| 0x11c6 balance | 11 | 12 | 2-5 | 13 |
+| 0x11c8 gear | 9 | 10 | 5-8 | 11 |
+| 0x11ca simple machines, jigsaw | 18 | 21 | 3-6 | 22 |
+| 0x11cc electricity | 11 | 12 | 7-10 | 13 |
+| 0x11ce force | 10 | 15 | 11-14 | 16 |
+| 0x11d0 magnet | 4 | 10 | 6-9 | 11 |
+| 0x11d2 energy | 38 | 48 | 39-42 | 49 |
+
+The other sounds of each puzzle are listed at the top of its source file in
+`engine/ssg/src`. The engine renders each sound once into samples with the `oplon` OPL2
+emulator (MIT) and plays it through macroquad's audio. Differences: each sound has its own
+emulated chip, so the priority rule is applied per channel by the engine rather than by
+the chip; waits for a sound to end do not block the game (the solved message shows at
+once and the score ticks follow one another); the energy puzzle's per-picture check
+sounds are not played. `SSG_SOUND_WAV=<dir>` writes every puzzle sound as a WAV file,
+`SSG_SOUND_LOG=1` prints each sound as it starts, `SSG_MUTE=1` turns sound off and
+`SSG_SOUND=1` turns it on during captures.
 
 ### Puzzle doors
 

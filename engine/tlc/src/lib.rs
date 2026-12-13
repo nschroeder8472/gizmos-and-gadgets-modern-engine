@@ -7,6 +7,7 @@ pub mod anim;
 pub mod area;
 pub mod eseq;
 pub mod archive;
+pub mod bmf;
 pub mod codec;
 pub mod font;
 pub mod lpx;

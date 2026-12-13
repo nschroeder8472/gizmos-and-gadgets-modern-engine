@@ -25,6 +25,7 @@ use crate::assets::Assets;
 use crate::puzzle_ui::{ds_string, record_text, PuzzleUi};
 use crate::puzzles::Outcome;
 use crate::screen::Screen;
+use crate::sound::Cues;
 
 const PUZZLES: u16 = 0x209c;
 const PICTURES: u16 = 0x2088;
@@ -37,6 +38,11 @@ const LID_AT: Vec2 = vec2(5.0, 82.0);
 const DIGITS: u16 = 0x204f;
 const DIGITS_AT: Vec2 = vec2(37.0, 130.0);
 const INSTRUCTIONS: u16 = 0x20b0;
+/// Sounds (`3a4a:0000`): 0 a piece picked up (`0265`; out of the box at priority 4), 1 a
+/// piece put down, 12 and 13 the box lid opening and closing (`0a88`, `0ade`), 19 the
+/// machine coming into colour (`08f6`).
+const SOUNDS: u16 = 0x11ca;
+const CUES: Cues = Cues { hint: 18, exit: 21, fanfare: 3, score: 22 };
 const HINT_TEXT: u16 = 0x20b1;
 /// Far pointers to the machines' names (DS offsets).
 const NAMES: u16 = 0x357c;
@@ -225,7 +231,7 @@ impl JigsawScreen {
         let number = number % Self::count(assets).max(1);
         let palette = assets.palette(&[PALETTE]);
         let instructions = record_text(assets, INSTRUCTIONS);
-        let ui = PuzzleUi::new(assets, palette, &instructions, vec2(HINT.x, HINT.y));
+        let ui = PuzzleUi::new(assets, palette, &instructions, vec2(HINT.x, HINT.y)).with_sounds(assets, SOUNDS, CUES);
         let group = PICTURES + number as u16;
         let frames = assets.frame_indices(tlc::ResourceId(group)).len();
         let sizes: Vec<(i32, i32)> = (0..frames.saturating_sub(1) as i16)
@@ -288,6 +294,7 @@ impl JigsawScreen {
             let (x, y) = self.puzzle.held_at(h, p);
             if let Some(moves) = self.puzzle.drop(h, x, y) {
                 self.held = None;
+                self.ui.play(1, 3);
                 // the dropped piece lands at once; the rest of its group slides after it
                 self.slide = moves
                     .into_iter()
@@ -312,11 +319,14 @@ impl JigsawScreen {
                 self.held = Some(i);
                 self.lid = 2;
                 self.clock = 0.0;
+                self.ui.play(12, 3);
+                self.ui.play(0, 4);
             }
             return;
         }
         if let Some(i) = self.puzzle.piece_at(p, None) {
             self.held = Some(i);
+            self.ui.play(0, 3);
         }
         let _ = assets;
     }
@@ -326,6 +336,7 @@ impl JigsawScreen {
             self.solved = Some(o);
             self.wipe = Some(0.0);
             self.clock = 0.0;
+            self.ui.play(19, 5);
         }
     }
 
@@ -371,6 +382,7 @@ impl JigsawScreen {
             self.press(assets, p);
         }
         if is_key_pressed(KeyCode::Escape) && self.held.is_none() {
+            self.ui.leave();
             self.outcome = Some(Outcome::Left);
         }
         if is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::Space) {
@@ -384,6 +396,9 @@ impl JigsawScreen {
         self.clock += dt;
         while self.clock >= STEP_SECONDS {
             self.clock -= STEP_SECONDS;
+            if self.lid == 1 {
+                self.ui.play(13, 3);
+            }
             self.lid = (self.lid - 1).max(0);
             if !self.slide.is_empty() {
                 self.slide_step += 1;
@@ -395,6 +410,7 @@ impl JigsawScreen {
                 let h = self.finished_size(assets).y;
                 if w + WIPE_ROWS >= h {
                     self.wipe = None;
+                    self.ui.stop(19);
                     self.ui.show_solved(assets);
                 } else {
                     self.wipe = Some(w + WIPE_ROWS);

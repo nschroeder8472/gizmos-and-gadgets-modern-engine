@@ -25,6 +25,7 @@ use crate::assets::Assets;
 use crate::puzzle_ui::{record_text, PuzzleUi};
 use crate::puzzles::Outcome;
 use crate::screen::Screen;
+use crate::sound::Cues;
 
 const PUZZLES: u16 = 0x20bf;
 const COUNT: usize = 30;
@@ -596,13 +597,18 @@ pub struct ElectricityScreen {
 }
 
 const EMPTY: usize = 99;
+/// Sounds (`3083:08a1`): 0 a piece picked up (`13c5`, `15ad`), 1 a bulb lighting
+/// (`0844`), 2 and 3 a switch closed and opened, 4 a piece put down (`172a`) or a wire
+/// started or joined, 5 a wire taken off the board (`0d97`).
+const SOUNDS: u16 = 0x11cc;
+const CUES: Cues = Cues { hint: 11, exit: 12, fanfare: 7, score: 13 };
 
 impl ElectricityScreen {
     pub fn new(assets: &mut Assets, number: usize) -> Option<Self> {
         let number = number % COUNT;
         let palette = assets.palette(&[PALETTE]);
         let instructions = record_text(assets, INSTRUCTIONS + number as u16);
-        let ui = PuzzleUi::new(assets, palette, &instructions, vec2(HINT.x, HINT.y));
+        let ui = PuzzleUi::new(assets, palette, &instructions, vec2(HINT.x, HINT.y)).with_sounds(assets, SOUNDS, CUES);
         let mut sizes = [(0, 0); 4];
         for (k, s) in sizes.iter_mut().enumerate() {
             let v = ui.frame_size(assets, PIECES, k as i16)?;
@@ -630,16 +636,27 @@ impl ElectricityScreen {
             hint: record_text(assets, HINTS + number as u16),
             outcome: None,
         };
-        s.relight();
+        s.relight_quietly();
         Some(s)
     }
 
-    /// `3083:1c99`: works out which bulbs light.
+    /// `3083:1c99`: works out which bulbs light. A bulb that comes on rings (`3083:0844`).
     fn relight(&mut self) {
+        if self.relight_quietly() {
+            self.ui.play(1, 4);
+        }
+    }
+
+    /// Whether a bulb came on.
+    fn relight_quietly(&mut self) -> bool {
+        let mut on = false;
         for i in 0..SLOTS {
             let p = self.circuit.pieces[i];
-            self.lit[i] = p.used && p.kind == BULB && self.circuit.lit(i);
+            let lit = p.used && p.kind == BULB && self.circuit.lit(i);
+            on |= lit && !self.lit[i];
+            self.lit[i] = lit;
         }
+        on
     }
 
     fn check(&mut self, assets: &Assets) {
@@ -670,6 +687,7 @@ impl ElectricityScreen {
                     if self.circuit.wire(a, b) {
                         self.wiring = None;
                         self.held = EMPTY;
+                        self.ui.play(4, 3);
                         self.check(assets);
                     }
                 }
@@ -697,6 +715,7 @@ impl ElectricityScreen {
                 if Rect::new(at.x, at.y, size.0 as f32, size.1 as f32).contains(p) && self.circuit.sidebar[k] > 0 {
                     self.circuit.sidebar[k] -= 1;
                     self.held = k;
+                    self.ui.play(0, 3);
                     return;
                 }
             }
@@ -718,6 +737,7 @@ impl ElectricityScreen {
                 if let Some(t) = self.circuit.terminal_at(x, y) {
                     if self.circuit.pieces[t.0].links[t.1].piece == NONE {
                         self.wiring = Some(t);
+                        self.ui.play(4, 3);
                     }
                 }
             }
@@ -727,13 +747,17 @@ impl ElectricityScreen {
                     if self.circuit.lever_at(i, x, y) {
                         let on = &mut self.circuit.pieces[i].on;
                         *on = !*on;
+                        let on = *on;
                         self.check(assets);
+                        self.ui.play(if on { 2 } else { 3 }, 3);
                     } else if let Some(k) = self.circuit.take(i) {
                         self.held = k;
+                        self.ui.play(0, 3);
                         self.relight();
                     }
                 } else if self.circuit.unwire_at(x, y) {
                     self.held = WIRE;
+                    self.ui.play(5, 3);
                     self.check(assets);
                 }
             }
@@ -742,6 +766,7 @@ impl ElectricityScreen {
                 if self.circuit.can_place(k, x, y) && self.circuit.add(k, x, y).is_some() {
                     self.held = EMPTY;
                     self.relight();
+                    self.ui.play(4, 3);
                 }
             }
         }
@@ -773,7 +798,7 @@ impl ElectricityScreen {
             self.circuit = self.start.clone();
             self.held = EMPTY;
             self.wiring = None;
-            self.relight();
+            self.relight_quietly();
         }
     }
 
@@ -786,6 +811,7 @@ impl ElectricityScreen {
             self.press(assets, p);
         }
         if is_key_pressed(KeyCode::Escape) && self.held == EMPTY {
+            self.ui.leave();
             self.outcome = Some(Outcome::Left);
         }
         if is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::Space) {

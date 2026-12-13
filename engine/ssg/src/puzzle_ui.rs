@@ -7,6 +7,7 @@ use tlc::{Palette, ResourceId};
 
 use crate::assets::{Assets, PicRef};
 use crate::screen::Screen;
+use crate::sound::{Cues, PuzzleSounds};
 use crate::text::Text;
 
 /// "Congratulations! You solved the puzzle. Press Enter to go through the door."
@@ -31,13 +32,55 @@ pub struct PuzzleUi {
     pub overlay: Option<Vec<Vec<u8>>>,
     hint_flash: f64,
     hint_at: Vec2,
+    pub sound: Option<PuzzleSounds>,
 }
 
 impl PuzzleUi {
     pub fn new(assets: &Assets, palette: Palette, instructions: &[u8], hint_at: Vec2) -> Self {
-        let mut ui = PuzzleUi { palette, text: Text::load(assets), status: Vec::new(), overlay: None, hint_flash: 0.0, hint_at };
+        let mut ui =
+            PuzzleUi { palette, text: Text::load(assets), status: Vec::new(), overlay: None, hint_flash: 0.0, hint_at, sound: None };
         ui.status = ui.wrap(instructions, 300);
         ui
+    }
+
+    /// Loads the puzzle's sound group.
+    pub fn with_sounds(mut self, assets: &Assets, group: u16, cues: Cues) -> Self {
+        self.sound = Some(PuzzleSounds::new(assets, group, cues));
+        self
+    }
+
+    /// Plays one of the puzzle's sounds.
+    pub fn play(&mut self, index: usize, priority: u8) {
+        if let Some(s) = &mut self.sound {
+            s.play(index, priority);
+        }
+    }
+
+    /// Plays one of the puzzle's sounds over and over.
+    pub fn play_looped(&mut self, index: usize, priority: u8) {
+        if let Some(s) = &mut self.sound {
+            s.sounds.play_looped(index, priority);
+        }
+    }
+
+    pub fn stop(&mut self, index: usize) {
+        if let Some(s) = &mut self.sound {
+            s.sounds.stop(index);
+        }
+    }
+
+    /// `3924:0124`: section 0's transpose for later plays of a sound.
+    pub fn transpose(&mut self, index: usize, transpose: u8) {
+        if let Some(s) = &mut self.sound {
+            s.sounds.set_transpose(index, transpose);
+        }
+    }
+
+    /// The sound for leaving the puzzle.
+    pub fn leave(&mut self) {
+        if let Some(s) = &mut self.sound {
+            s.leave();
+        }
     }
 
     pub fn wrap(&self, text: &[u8], width: i16) -> Vec<Vec<u8>> {
@@ -55,16 +98,25 @@ impl PuzzleUi {
     pub fn show_solved(&mut self, assets: &Assets) {
         let t = record_text(assets, SOLVED_TEXT);
         self.show(&t);
+        if let Some(s) = &mut self.sound {
+            s.solved();
+        }
     }
 
     /// Shows a hint and flashes the HINT button.
     pub fn hint(&mut self, text: &[u8]) {
         self.hint_flash = 0.25;
         self.show(text);
+        if let Some(s) = &mut self.sound {
+            s.hint();
+        }
     }
 
     pub fn tick(&mut self, dt: f64) {
         self.hint_flash = (self.hint_flash - dt).max(0.0);
+        if let Some(s) = &mut self.sound {
+            s.tick(dt);
+        }
     }
 
     pub fn color(&self, i: u8) -> Color {

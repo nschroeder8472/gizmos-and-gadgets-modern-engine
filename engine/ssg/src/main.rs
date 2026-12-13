@@ -19,6 +19,8 @@
 //! SSG_TRACE_STATES=1 prints every player state change;
 //! SSG_SHOT_ROOMS=<prefix> saves every warehouse room of every level and exits;
 //! SSG_PALETTE_LOG=<file.json> records every (picture, palette) pair drawn, written on exit;
+//! SSG_SOUND_WAV=<dir> writes every puzzle sound as a WAV file and exits; SSG_SOUND_LOG=1 prints
+//! each sound as it starts; SSG_MUTE=1 turns sound off (captures are silent unless SSG_SOUND=1);
 //! SSG_SHOT_PUZZLE=<prefix> opens puzzle SSG_PUZZLE (0-based) of type SSG_PUZZLE_TYPE
 //! (a type name such as gear or "simple machines", default energy), plays the inputs in
 //! SSG_CLICKS (logical coordinates, one every 10 frames: "x,y" click, "x,y>x2,y2" drag,
@@ -44,6 +46,7 @@ mod puzzles;
 mod screen;
 mod signin;
 mod simple;
+mod sound;
 mod text;
 mod warehouse;
 
@@ -126,6 +129,12 @@ async fn main() {
         },
     };
 
+    if let Ok(dir) = std::env::var("SSG_SOUND_WAV") {
+        sound::dump_puzzle_sounds(&assets, std::path::Path::new(&dir));
+        return;
+    }
+    let quiet = std::env::vars().any(|(k, _)| k.starts_with("SSG_SHOT")) || std::env::var_os("SSG_MUTE").is_some();
+    sound::enable(std::env::var_os("SSG_SOUND").is_some() || !quiet);
     let palette_log = std::env::var("SSG_PALETTE_LOG").ok().map(PathBuf::from);
     if palette_log.is_some() {
         assets.palette_log = Some(Default::default());

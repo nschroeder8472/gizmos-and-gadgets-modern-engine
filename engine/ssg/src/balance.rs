@@ -24,6 +24,7 @@ use crate::assets::Assets;
 use crate::puzzle_ui::{record_text, PuzzleUi};
 use crate::puzzles::Outcome;
 use crate::screen::Screen;
+use crate::sound::Cues;
 
 const PUZZLES: u16 = 0x211b;
 const BACKGROUND: u16 = 0x2119;
@@ -54,6 +55,11 @@ const STACK_STEP: f32 = 15.0;
 /// Timer ticks (145.65 Hz) per step when the scale comes level.
 const LEVEL_TICKS: f64 = 50.0;
 const TICK: f64 = 1.0 / 145.65;
+/// Sounds (`32fe:0aa0`): 0 a weight picked up (`06de`), 1 hung on a hook (`0775`), 8 and 9
+/// the scale creaking one step down on the left or right, a semitone further each step
+/// (`0566`, `05eb`), 10 the scale coming to rest after a swing.
+const SOUNDS: u16 = 0x11c6;
+const CUES: Cues = Cues { hint: 11, exit: 12, fanfare: 2, score: 13 };
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Kind {
@@ -206,6 +212,8 @@ pub struct BalanceScreen {
     /// Tilt the scale is moving to and the time per step.
     moving: Option<(i16, f64)>,
     clock: f64,
+    /// Steps of the current swing, for the creak's pitch.
+    steps: u8,
     leveling: bool,
     solved: bool,
     hint: Vec<u8>,
@@ -224,7 +232,7 @@ impl BalanceScreen {
         let layout = Layout::from_exe(assets)?;
         let palette = assets.palette(&[PALETTE]);
         let instructions = record_text(assets, INSTRUCTIONS);
-        let ui = PuzzleUi::new(assets, palette, &instructions, vec2(HINT.x, HINT.y));
+        let ui = PuzzleUi::new(assets, palette, &instructions, vec2(HINT.x, HINT.y)).with_sounds(assets, SOUNDS, CUES);
         Some(BalanceScreen {
             number,
             start: scale.clone(),
@@ -235,6 +243,7 @@ impl BalanceScreen {
             mouse: Vec2::ZERO,
             moving: None,
             clock: 0.0,
+            steps: 0,
             leveling: false,
             solved: false,
             hint: record_text(assets, HINTS + number as u16),
@@ -272,6 +281,7 @@ impl BalanceScreen {
                 (None, Some(k)) if self.scale.sidebar[k] > 0 => {
                     self.scale.sidebar[k] -= 1;
                     self.held = Some(k);
+                    self.ui.play(0, 3);
                 }
                 _ => {}
             }
@@ -282,9 +292,15 @@ impl BalanceScreen {
                 Some(k) => {
                     if self.scale.hang(h, k) {
                         self.held = None;
+                        self.ui.play(1, 3);
                     }
                 }
-                None => self.held = self.scale.take(h),
+                None => {
+                    self.held = self.scale.take(h);
+                    if self.held.is_some() {
+                        self.ui.play(0, 3);
+                    }
+                }
             }
             self.react(assets);
         }
@@ -296,11 +312,13 @@ impl BalanceScreen {
             Reaction::Swing { to, ticks } => {
                 self.moving = Some((to, ticks.max(1) as f64 * TICK));
                 self.clock = 0.0;
+                self.steps = 0;
             }
             Reaction::Level => {
                 self.moving = Some((0, LEVEL_TICKS * TICK));
                 self.leveling = true;
                 self.clock = 0.0;
+                self.steps = 0;
             }
         }
     }
@@ -337,6 +355,7 @@ impl BalanceScreen {
             self.press(assets, p);
         }
         if is_key_pressed(KeyCode::Escape) && self.held.is_none() {
+            self.ui.leave();
             self.outcome = Some(Outcome::Left);
         }
         if is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::Space) {
@@ -351,10 +370,24 @@ impl BalanceScreen {
         self.clock += dt;
         while self.clock >= step && self.scale.tilt != to {
             self.clock -= step;
-            self.scale.tilt += (to - self.scale.tilt).signum();
+            let dir = (to - self.scale.tilt).signum();
+            self.scale.tilt += dir;
+            // the creak, a semitone higher (8) or lower (9) each step
+            let k = self.steps;
+            self.steps = self.steps.wrapping_add(1);
+            if dir > 0 {
+                self.ui.transpose(8, k);
+                self.ui.play(8, 3);
+            } else {
+                self.ui.transpose(9, k.wrapping_neg());
+                self.ui.play(9, 3);
+            }
         }
         if self.scale.tilt == to {
             self.moving = None;
+            if !self.leveling {
+                self.ui.play(10, 4);
+            }
             if std::mem::take(&mut self.leveling) && !self.solved {
                 self.solved = true;
                 self.ui.show_solved(assets);

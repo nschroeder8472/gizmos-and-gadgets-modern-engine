@@ -20,6 +20,7 @@ use crate::assets::Assets;
 use crate::puzzle_ui::{record_text, PuzzleUi};
 use crate::puzzles::Outcome;
 use crate::screen::Screen;
+use crate::sound::Cues;
 
 const PUZZLES: u16 = 0x206d;
 const COUNT: usize = 20;
@@ -40,6 +41,11 @@ const INTRO_HINT: u16 = 0x2083;
 const BACKGROUND_Y: f32 = 10.0;
 /// Screen regions (DS:0x33aa, 0x33c0, 0x33d6, 0x33ec).
 const BOARD: Rect = Rect { x: 66.0, y: 14.0, w: 245.0, h: 142.0 };
+/// Sounds (`3938:0000`): 0 a piece taken (`09df`, `0345`), 1 put down (`0233`, `099f`),
+/// 14 CHECK (`054d`), 17 a piece flying back (`0671`), 19 the finished machine
+/// (`0750`); each kind's animation loops its own sound (DS:0x3402 + 15 * kind + 13).
+const SOUNDS: u16 = 0x11ca;
+const CUES: Cues = Cues { hint: 18, exit: 21, fanfare: 3, score: 22 };
 const CHECK: Rect = Rect { x: 10.0, y: 150.0, w: 36.0, h: 13.0 };
 const SIDEBAR: Rect = Rect { x: 4.0, y: 49.0, w: 48.0, h: 98.0 };
 const HINT: Rect = Rect { x: 11.0, y: 13.0, w: 35.0, h: 15.0 };
@@ -120,6 +126,8 @@ impl Machine {
 
 #[derive(Clone, Copy, Debug, Default)]
 struct Kind {
+    /// Sound looped while the kind's animation plays.
+    sound: usize,
     pic: Vec2,
     digits: Vec2,
     hot: Vec2,
@@ -171,12 +179,13 @@ impl SimpleScreen {
         let machine = Machine::parse(&data)?;
         let palette = assets.palette(&[PALETTE]);
         let instructions = record_text(assets, INSTRUCTIONS);
-        let ui = PuzzleUi::new(assets, palette, &instructions, vec2(HINT.x, HINT.y));
+        let ui = PuzzleUi::new(assets, palette, &instructions, vec2(HINT.x, HINT.y)).with_sounds(assets, SOUNDS, CUES);
         let mut kinds = [Kind::default(); KINDS];
         for (k, kind) in kinds.iter_mut().enumerate() {
             let o = 0x3402 + 15 * k as u16;
             let w = |i: u16| assets.exe.ds_word(i).map(|v| v as i16 as f32);
             *kind = Kind {
+                sound: assets.exe.ds_word(o + 13)? as usize,
                 pic: vec2(w(o)?, w(o + 2)?),
                 digits: vec2(w(o + 5)?, w(o + 7)?),
                 hot: vec2(w(o + 9)?, w(o + 11)?),
@@ -245,6 +254,7 @@ impl SimpleScreen {
         if self.held == NONE && CHECK.contains(p) {
             self.pressed = PRESS_TICKS * TICK;
             self.checking = Some(0);
+            self.ui.play(14, 3);
             return;
         }
         if SIDEBAR.contains(p) {
@@ -252,6 +262,7 @@ impl SimpleScreen {
                 // 3938:099f: back to the sidebar
                 self.machine.sidebar[self.held] += 1;
                 self.held = NONE;
+                self.ui.play(1, 3);
                 return;
             }
             // 3938:09df: take one
@@ -261,6 +272,7 @@ impl SimpleScreen {
                 if Rect::new(at.x, at.y, size.x, size.y).contains(p) && self.machine.sidebar[k] > 0 {
                     self.machine.sidebar[k] -= 1;
                     self.held = k;
+                    self.ui.play(0, 3);
                     return;
                 }
             }
@@ -277,6 +289,7 @@ impl SimpleScreen {
                 if pc.x <= p.x as i32 && (p.x as i32) < pc.x + w && pc.y <= p.y as i32 && (p.y as i32) < pc.y + h {
                     self.held = pc.kind;
                     self.placed[i] = None;
+                    self.ui.play(0, 3);
                     return;
                 }
             }
@@ -289,6 +302,7 @@ impl SimpleScreen {
                 if let Some(slot) = self.placed.iter().position(|s| s.is_none()) {
                     self.placed[slot] = Some(Placed { kind: self.held, x, y });
                     self.held = NONE;
+                    self.ui.play(1, 3);
                 }
             }
         }
@@ -303,9 +317,10 @@ impl SimpleScreen {
         if i >= SLOTS {
             self.checking = None;
             if self.machine.finished() {
+                // 3938:0750 plays its sound; the solved message follows it
                 self.solved = true;
                 self.glow = GLOW_TICKS * TICK;
-                self.ui.show_solved(assets);
+                self.ui.play(19, 5);
             }
             return;
         }
@@ -316,10 +331,14 @@ impl SimpleScreen {
         self.clock = 0.0;
         self.show = Some(match self.machine.part_at(pc.kind, pc.x + hot.x as i32, pc.y + hot.y as i32) {
             Some(part) => {
+                self.ui.play_looped(self.kinds[pc.kind].sound, 7);
                 let frames = (0..64).take_while(|&f| PuzzleUi::frame(assets, ANIMATIONS + pc.kind as u16, f).is_some()).count().max(2) as i16;
                 Show::Play { kind: pc.kind, at: at - self.kinds[pc.kind].anim, frame: 1, frames, part }
             }
-            None => Show::Fly { kind: pc.kind, from: at, step: 0 },
+            None => {
+                self.ui.play(17, 3);
+                Show::Fly { kind: pc.kind, from: at, step: 0 }
+            }
         });
     }
 
@@ -327,7 +346,13 @@ impl SimpleScreen {
         self.ui.tick(dt);
         self.pressed = (self.pressed - dt).max(0.0);
         self.hint_pressed = (self.hint_pressed - dt).max(0.0);
-        self.glow = (self.glow - dt).max(0.0);
+        if self.glow > 0.0 {
+            self.glow = (self.glow - dt).max(0.0);
+            if self.glow == 0.0 {
+                self.ui.stop(19);
+                self.ui.show_solved(assets);
+            }
+        }
         if self.checking.is_none() {
             return;
         }
@@ -342,6 +367,7 @@ impl SimpleScreen {
                     } else {
                         self.machine.parts[part].kind = DONE;
                         self.show = None;
+                        self.ui.stop(self.kinds[kind].sound);
                     }
                 }
             }
@@ -372,7 +398,7 @@ impl SimpleScreen {
     }
 
     pub fn press_enter(&mut self, assets: &mut Assets) {
-        if self.solved {
+        if self.solved && self.glow == 0.0 {
             self.ui.overlay = None;
             self.outcome = Some(Outcome::Solved { go_through: true });
         } else {
@@ -397,6 +423,7 @@ impl SimpleScreen {
             self.press(assets, p);
         }
         if is_key_pressed(KeyCode::Escape) && self.held == NONE && self.checking.is_none() {
+            self.ui.leave();
             self.outcome = Some(Outcome::Left);
         }
         if is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::Space) {

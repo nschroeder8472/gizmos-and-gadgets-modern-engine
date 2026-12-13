@@ -22,6 +22,7 @@ use tlc::{Palette, ResourceId};
 use crate::assets::{Assets, PicRef};
 use crate::puzzles::Outcome;
 use crate::screen::Screen;
+use crate::sound::{Cues, PuzzleSounds};
 use crate::text::Text;
 
 const PUZZLES: u16 = 0x2002;
@@ -57,6 +58,11 @@ const BUTTON_R: i16 = 7;
 const BUTTON_L: i16 = 8;
 const BUTTON_U: i16 = 9;
 const BUTTON_D: i16 = 10;
+/// Sounds (`3b2f:1ed0`): 0 a gear taken or put on the board and every crank step
+/// (`0b18`, `185c`), 1 a gear lifted or put back (`09b3`, `0e40`), 3 a button pressed
+/// and 4 every button pressed while cranking (`024f`).
+const SOUNDS: u16 = 0x11c8;
+const CUES: Cues = Cues { hint: 9, exit: 10, fanfare: 5, score: 11 };
 /// x of a gear in the sidebar.
 const OFF_BOARD: i16 = -99;
 
@@ -248,6 +254,16 @@ impl Board {
             if matches!(o.t, SMALL | LARGE | CRANK) {
                 o.len = o.frame;
             }
+        }
+    }
+
+    /// `3b2f:024f` while cranking: 4 when the last button went in, 3 when another did.
+    pub fn button_sound(&self) -> Option<usize> {
+        let pressed = self.objs.iter().any(|o| o.t >= BUTTON_R && o.frame > o.saved.0);
+        match (pressed, self.solved()) {
+            (true, true) => Some(4),
+            (true, false) => Some(3),
+            _ => None,
         }
     }
 
@@ -483,6 +499,7 @@ pub struct GearScreen {
     overlay: Option<Vec<Vec<u8>>>,
     status: Vec<Vec<u8>>,
     hint_flash: f64,
+    sound: PuzzleSounds,
     solved: bool,
     pub outcome: Option<Outcome>,
 }
@@ -516,6 +533,7 @@ impl GearScreen {
             overlay: None,
             status: Vec::new(),
             hint_flash: 0.0,
+            sound: PuzzleSounds::new(assets, SOUNDS, CUES),
             solved: false,
             outcome: None,
         };
@@ -553,6 +571,7 @@ impl GearScreen {
             self.hint_flash = 0.25;
             let hint = record_text(assets, HINTS + self.number as u16);
             self.overlay = Some(self.wrap(&hint, 206));
+            self.sound.hint();
             return;
         }
         for t in [SMALL, LARGE] {
@@ -561,6 +580,11 @@ impl GearScreen {
                 // 3b2f:0a22: return the held gear, or take one
                 if self.held.take().is_none() {
                     self.held = self.board.take_from_sidebar(t);
+                    if self.held.is_some() {
+                        self.sound.play(0, 1);
+                    }
+                } else {
+                    self.sound.play(1, 1);
                 }
                 return;
             }
@@ -570,6 +594,7 @@ impl GearScreen {
                 let (x, y) = self.held_at();
                 if self.board.drop(h, x, y) {
                     self.held = None;
+                    self.sound.play(0, 1);
                 }
             }
             return;
@@ -585,6 +610,7 @@ impl GearScreen {
         if let Some(i) = hit {
             self.board.lift(i);
             self.held = Some(i);
+            self.sound.play(1, 1);
             return;
         }
         // the crank handle (region 1100 at the handle's current place)
@@ -613,7 +639,12 @@ impl GearScreen {
             return false;
         }
         let forward = wrap(target - c.frame, CRANK_FRAMES) <= CRANK_FRAMES / 2;
-        self.board.crank_step(if forward { -1 } else { 1 })
+        let moved = self.board.crank_step(if forward { -1 } else { 1 });
+        self.sound.play(0, 1);
+        if let Some(i) = self.board.button_sound() {
+            self.sound.play(i, 2);
+        }
+        moved
     }
 
     /// Mouse button let go.
@@ -623,6 +654,7 @@ impl GearScreen {
         }
         if self.board.solved() {
             self.solved = true;
+            self.sound.solved();
         } else {
             self.board.spring_back();
         }
@@ -652,6 +684,7 @@ impl GearScreen {
     /// Marks the puzzle solved (scripted captures).
     pub fn solve_now(&mut self, assets: &Assets) {
         self.solved = true;
+        self.sound.solved();
         self.show_result(assets);
     }
 
@@ -690,6 +723,7 @@ impl GearScreen {
             }
         }
         if is_key_pressed(KeyCode::Escape) {
+            self.sound.leave();
             self.outcome = Some(Outcome::Left);
         }
         if is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::Space) {
@@ -700,6 +734,7 @@ impl GearScreen {
 
     pub fn tick(&mut self, dt: f64) {
         self.hint_flash = (self.hint_flash - dt).max(0.0);
+        self.sound.tick(dt);
     }
 
     fn frame(assets: &mut Assets, group: u16, frame: i16) -> Option<PicRef> {

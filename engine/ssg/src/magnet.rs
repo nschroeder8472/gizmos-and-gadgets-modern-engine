@@ -27,6 +27,7 @@ use crate::assets::Assets;
 use crate::puzzle_ui::{record_text, PuzzleUi};
 use crate::puzzles::Outcome;
 use crate::screen::Screen;
+use crate::sound::Cues;
 
 const PUZZLES: u16 = 0x11a1;
 const BACKGROUND: u16 = 0x119f;
@@ -60,6 +61,10 @@ const TARGETS: usize = 40;
 const REACH: i32 = 18;
 /// At most 16 rounds of four steps, 4 timer ticks each (`35bb:113c`).
 const ROUNDS: usize = 16;
+/// Sounds (`35bb:1c03`): 1 hums while the magnets move (`113c`), 2 a magnet picked up
+/// (`12c4`, `13a7`), 3 one let go (`126f`), 5 ROTATE (`16b6`, after 3).
+const SOUNDS: u16 = 0x11d0;
+const CUES: Cues = Cues { hint: 4, exit: 10, fanfare: 6, score: 11 };
 const STEP_TICKS: f64 = 4.0;
 const TICK: f64 = 1.0 / 145.65;
 const PRESS_TICKS: f64 = 5.0;
@@ -508,7 +513,7 @@ impl MagnetScreen {
         let targets = targets(&data, index)?;
         let palette = assets.palette(&[PALETTE]);
         let instructions = record_text(assets, INSTRUCTIONS);
-        let ui = PuzzleUi::new(assets, palette, &instructions, vec2(HINT.x, HINT.y));
+        let ui = PuzzleUi::new(assets, palette, &instructions, vec2(HINT.x, HINT.y)).with_sounds(assets, SOUNDS, CUES);
         let mut sizes = [(0, 0); 12];
         for (f, s) in sizes.iter_mut().enumerate() {
             let v = ui.frame_size(assets, MAGNETS, f as i16)?;
@@ -536,6 +541,7 @@ impl MagnetScreen {
         self.table.start_moving();
         self.moving = Some((0, 0, false));
         self.clock = 0.0;
+        self.ui.play_looped(1, 5);
     }
 
     pub fn press(&mut self, assets: &Assets, p: Vec2) {
@@ -559,6 +565,8 @@ impl MagnetScreen {
             if let Some(h) = self.held.as_mut() {
                 h.magnet.dir = (h.magnet.dir + 1) % 4;
                 self.pressed = PRESS_TICKS * TICK;
+                self.ui.play(3, 3);
+                self.ui.play(5, 3);
             }
             return;
         }
@@ -568,6 +576,7 @@ impl MagnetScreen {
                 Some(h) => {
                     self.sidebar[h.magnet.kind] += 1;
                     self.held = None;
+                    self.ui.play(3, 3);
                 }
                 // 35bb:12c4: take one; the pointer moves to the magnet's corner
                 None => {
@@ -577,6 +586,7 @@ impl MagnetScreen {
                         if Rect::new(at.x, at.y, w as f32, h as f32).contains(p) && self.sidebar[k] > 0 {
                             self.sidebar[k] -= 1;
                             self.held = Some(Held { magnet: Magnet::new(k, 0, 0, 0), grab: p - at });
+                            self.ui.play(2, 3);
                             break;
                         }
                     }
@@ -592,6 +602,7 @@ impl MagnetScreen {
                     let m = Magnet::new(h.magnet.kind, h.magnet.dir, at.x as i32, at.y as i32);
                     if self.table.place(m) {
                         self.held = None;
+                        self.ui.play(3, 3);
                         self.start_moving();
                     }
                 }
@@ -600,6 +611,7 @@ impl MagnetScreen {
                     if let Some(m) = self.table.take(p.x as i32, p.y as i32) {
                         let grab = p - vec2(m.x as f32, m.y as f32);
                         self.held = Some(Held { magnet: Magnet::new(m.kind, m.dir, 0, 0), grab });
+                        self.ui.play(2, 3);
                         self.start_moving();
                     }
                 }
@@ -618,6 +630,7 @@ impl MagnetScreen {
             self.table.slots[i] = Some(Magnet::new(kind, t.dir as usize, t.x, t.y));
         }
         self.moving = None;
+        self.ui.stop(1);
         self.solved = true;
         self.ui.show_solved(assets);
     }
@@ -643,6 +656,7 @@ impl MagnetScreen {
             self.press(assets, ROTATE.point());
         }
         if is_key_pressed(KeyCode::Escape) && self.held.is_none() {
+            self.ui.leave();
             self.outcome = Some(Outcome::Left);
         }
         if is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::Space) {
@@ -665,6 +679,7 @@ impl MagnetScreen {
                 round += 1;
                 if !any || round >= ROUNDS {
                     self.moving = None;
+                    self.ui.stop(1);
                     // 35bb:18fe: checked after every table click
                     if !self.solved && self.table.solved(&self.targets) {
                         self.solved = true;

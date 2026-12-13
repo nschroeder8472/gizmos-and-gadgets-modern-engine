@@ -22,11 +22,17 @@ use crate::assets::{Assets, PicRef};
 use crate::exe::{EnergyLayout, EnergyPuzzle};
 use crate::puzzles::Outcome;
 use crate::screen::Screen;
+use crate::sound::{Cues, PuzzleSounds};
 use crate::text::Text;
 
 const BACKGROUND: u16 = 0x1093;
 const PALETTE: u16 = 0x1094;
 const PENCIL: u16 = 0x1097;
+/// Sounds (`33cd:0000`): 22 the pencil or eraser picked up (`0db4`, `0c71`), 23 a form or
+/// picture clicked, 24 a line drawn (`099c`, `0ae7`), 11 a line erased (`0ca3`), 43 CHECK,
+/// 3 wrong lines going away (`0ee7`; 2 when drawn the other way).
+const SOUNDS: u16 = 0x11d2;
+const CUES: Cues = Cues { hint: 38, exit: 48, fanfare: 39, score: 49 };
 const DIGITS: u16 = 0x204f;
 const EXPLANATIONS: u16 = 0x1130;
 const INSTRUCTIONS: u16 = 0x1132;
@@ -73,6 +79,7 @@ pub struct EnergyScreen {
     overlay: Option<Vec<Vec<u8>>>,
     status: Vec<Vec<u8>>,
     flash: Option<(Vec<(usize, usize)>, f64)>,
+    sound: PuzzleSounds,
     solved: bool,
     pub outcome: Option<Outcome>,
 }
@@ -113,6 +120,7 @@ impl EnergyScreen {
             overlay: None,
             status: Vec::new(),
             flash: None,
+            sound: PuzzleSounds::new(assets, SOUNDS, CUES),
             solved: false,
             outcome: None,
         };
@@ -182,16 +190,23 @@ impl EnergyScreen {
         if inside(p, r[PENCIL_REGION]) {
             self.tool = Tool::Pencil;
             self.start = None;
+            self.sound.play(22, 3);
         } else if inside(p, r[ERASER]) {
             self.tool = Tool::Eraser;
             self.start = None;
+            self.sound.play(22, 3);
         } else if inside(p, r[HINT]) {
             self.start = None;
             self.overlay = Some(self.hint_text(assets));
+            self.sound.hint();
         } else if inside(p, r[CHECK]) {
             self.start = None;
+            self.sound.play(43, 5);
             self.check(assets);
         } else if inside(p, r[BOARD]) {
+            if self.dot_at(p).is_some() {
+                self.sound.play(23, 3);
+            }
             match self.tool {
                 Tool::Pencil => self.pencil(p),
                 Tool::Eraser => self.erase(p),
@@ -210,6 +225,7 @@ impl EnergyScreen {
                 let line = if l0 { (s0, slot) } else { (slot, s0) };
                 if !self.lines.contains(&line) {
                     self.lines.push(line);
+                    self.sound.play(24, 3);
                 }
                 self.start = None;
             }
@@ -221,6 +237,7 @@ impl EnergyScreen {
         let hit = self.lines.iter().position(|&(l, r)| segment_distance(p, self.dot_center(true, l), self.dot_center(false, r)) <= 3.0);
         if let Some(i) = hit {
             self.lines.remove(i);
+            self.sound.play(11, 3);
         }
     }
 
@@ -243,8 +260,10 @@ impl EnergyScreen {
         if wrong.is_empty() && self.lines.len() == self.puzzle.matches as usize {
             self.solved = true;
             self.overlay = Some(self.wrap(&record_text(assets, SOLVED_TEXT), 236));
+            self.sound.solved();
         } else if !wrong.is_empty() {
             self.flash = Some((wrong, FLASH_SECONDS));
+            self.sound.play(3, 3);
         } else {
             self.overlay = Some(self.wrap(b"Some matches are still missing.", 236));
         }
@@ -259,6 +278,7 @@ impl EnergyScreen {
             self.click(assets, p);
         }
         if is_key_pressed(KeyCode::Escape) {
+            self.sound.leave();
             self.outcome = Some(Outcome::Left);
         }
         if (is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::Space)) && self.overlay.is_some() {
@@ -285,6 +305,7 @@ impl EnergyScreen {
     }
 
     pub fn tick(&mut self, dt: f64) {
+        self.sound.tick(dt);
         self.clock += dt;
         while self.clock >= ANIM_SECONDS {
             self.clock -= ANIM_SECONDS;
@@ -298,6 +319,7 @@ impl EnergyScreen {
                 let wrong = std::mem::take(wrong);
                 self.lines.retain(|l| !wrong.contains(l));
                 self.flash = None;
+                self.sound.sounds.stop_all();
             }
         }
     }

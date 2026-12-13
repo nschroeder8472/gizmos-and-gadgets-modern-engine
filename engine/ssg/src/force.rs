@@ -23,6 +23,7 @@ use crate::assets::Assets;
 use crate::puzzle_ui::{record_text, PuzzleUi};
 use crate::puzzles::Outcome;
 use crate::screen::Screen;
+use crate::sound::Cues;
 
 const BACKGROUND: u16 = 0x1133;
 const PALETTE: u16 = 0x1134;
@@ -82,6 +83,13 @@ const TICK: f64 = 1.0 / 145.65;
 const OILED: i16 = 0;
 const PLAIN: i16 = 1;
 const SANDED: i16 = 2;
+/// Sounds (`3797:1138`): 0 a ball chosen; 1 the plunger pulled (until let go, `0f33`);
+/// rolling up the incline 5 oiled, 6 sanded, 4 plain; 7 the flight; landing 18, 17, 2 or
+/// 3 by ball, 9 past the holes or rolling back (`0c33`); 19 wiping oil off (again at every
+/// frame, `100e`), 20 brushing sand off, 21 oiling, 22 sanding.
+const SOUNDS: u16 = 0x11ce;
+const CUES: Cues = Cues { hint: 10, exit: 15, fanfare: 11, score: 16 };
+const LANDING: [usize; 4] = [18, 17, 2, 3];
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Puzzle {
@@ -324,7 +332,7 @@ impl ForceScreen {
         let puzzle = tables.puzzles[number].clone();
         let palette = assets.palette(&[PALETTE]);
         let instructions = record_text(assets, INSTRUCTIONS + number as u16);
-        let ui = PuzzleUi::new(assets, palette, &instructions, vec2(HINT.x, HINT.y));
+        let ui = PuzzleUi::new(assets, palette, &instructions, vec2(HINT.x, HINT.y)).with_sounds(assets, SOUNDS, CUES);
         Some(ForceScreen {
             number,
             setup: Setup::new(&puzzle),
@@ -351,6 +359,13 @@ impl ForceScreen {
             return;
         }
         let ((script, group), surface) = parts.remove(0);
+        let sound = match (script, group) {
+            OIL_OFF => 19,
+            SAND_OFF => 20,
+            OIL_ON => 21,
+            _ => 22,
+        };
+        self.ui.play(sound, 3);
         let v = (self.setup.incline % 3) as u16;
         let steps = assets.res.get(tlc::ResourceId(script + v)).map(|r| tool_script(&r.data)).unwrap_or_default();
         self.busy = Some(Busy::Tool { group: group + v, steps, i: 0, then: parts, surface });
@@ -377,6 +392,7 @@ impl ForceScreen {
             if self.puzzle.balls[b] && BALL_REGIONS[b].contains(p) {
                 self.setup.ball = Some(b);
                 self.ball_at = Some((BALL_START, 0));
+                self.ui.play(0, 3);
                 return;
             }
         }
@@ -413,6 +429,7 @@ impl ForceScreen {
         }
         if PLUNGER_REGION.contains(p) {
             self.pulling = Some(p.x);
+            self.ui.play(1, 3);
             if self.setup.ball.is_some() {
                 self.ball_at = Some((BALL_START, 0));
             }
@@ -453,12 +470,24 @@ impl ForceScreen {
         if self.pulling.take().is_none() {
             return;
         }
+        self.ui.stop(1);
         let force = std::mem::take(&mut self.force);
         if force == 0 || self.setup.ball.is_none() {
             return;
         }
         let distance = self.setup.distance(&self.tables, force);
         let path = shot_path(&self.tables, &self.setup, distance);
+        if distance < 4 {
+            self.ui.stop(7);
+            self.ui.play(9, 3);
+        } else {
+            let rolling = match self.setup.surface {
+                OILED => 5,
+                SANDED => 6,
+                _ => 4,
+            };
+            self.ui.play(rolling, 3);
+        }
         self.busy = Some(Busy::Shot { path, i: 0, distance });
         self.clock = 0.0;
     }
@@ -494,6 +523,7 @@ impl ForceScreen {
             }
         }
         if is_key_pressed(KeyCode::Escape) {
+            self.ui.leave();
             self.outcome = Some(Outcome::Left);
         }
         if is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::Space) {
@@ -517,6 +547,11 @@ impl ForceScreen {
                     let Some(step) = path.get(*i).copied() else {
                         let d = *distance;
                         self.busy = None;
+                        if d >= 4 {
+                            self.ui.stop(7);
+                            let landing = self.setup.ball.map_or(9, |b| LANDING[b]);
+                            self.ui.play(if d > 11 { 9 } else { landing }, 4);
+                        }
                         if d > 11 {
                             self.ball_at = None;
                         }
@@ -532,8 +567,12 @@ impl ForceScreen {
                     }
                     self.clock -= step.ticks * TICK;
                     *i += 1;
+                    // off the top of the incline: the flight
+                    if *i == 2 && *distance >= 4 {
+                        self.ui.play(7, 3);
+                    }
                 }
-                Some(Busy::Tool { steps, i, then, surface, .. }) => {
+                Some(Busy::Tool { group, steps, i, then, surface }) => {
                     let Some(step) = steps.get(*i).copied() else {
                         self.setup.surface = *surface;
                         let then = std::mem::take(then);
@@ -546,6 +585,9 @@ impl ForceScreen {
                     }
                     self.clock -= step.ticks * TICK;
                     *i += 1;
+                    if (OIL_OFF.1..OIL_OFF.1 + 3).contains(group) {
+                        self.ui.play(19, 3);
+                    }
                 }
             }
         }
