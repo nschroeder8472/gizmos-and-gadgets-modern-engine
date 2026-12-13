@@ -112,3 +112,22 @@ fn entity_scripts_parse() {
     let e = tlc::Eseq::parse(&set.get(tlc::ResourceId(0x1033)).unwrap().data).unwrap();
     assert_eq!(e.sizes[0], (21, 31));
 }
+
+#[test]
+fn warehouse_vents_and_trampolines() {
+    let game = root().join("super-solvers-gizmos-gadgets");
+    if !game.exists() {
+        eprintln!("game files missing; skipped");
+        return;
+    }
+    let set = ResourceSet::open_dir(&game, "gizmo").unwrap();
+    let area = tlc::Area::parse(&set.get(tlc::ResourceId(0x347)).unwrap().data).unwrap();
+    let vent = &area.rooms[1].animated[0];
+    assert_eq!((vent.coll_flags, vent.sequence.as_slice(), vent.looped), (0x80, &[0i16, 1, 2, 3][..], true));
+    assert_eq!((vent.coll.x, vent.coll.y), (250, 56));
+    let area = tlc::Area::parse(&set.get(tlc::ResourceId(0x349)).unwrap().data).unwrap();
+    let tramp = &area.rooms[2].animated[0];
+    assert_eq!((tramp.coll_flags, tramp.looped, tramp.sequence.len()), (0x100, false, 6));
+    let jump = area.rooms[2].left_jumps[0];
+    assert_eq!((jump.level, jump.a, jump.b, jump.c, jump.e), (2, 12, 118, 15, 0));
+}

@@ -58,7 +58,7 @@ the working directory for imports.
 | Entity scripts (`S` 1033/1034 player, 103d/103e and 1041/1042 chimps, 1035/1036 banana) | Done: frame sizes plus per-state frame and command lists, format from ArcaneNibble's Win32 `eseq.py`. Frame steps move the entity by `dx` and draw it `dy` below its position |
 | Structured `D`, `L M` group sub-records | Not yet decoded |
 | AI upscale | SeedVR2 7B fp8 through ComfyUI is the chosen model. It turns dithered gradients into smooth tones, keeps text legible and takes about 1 s per screen on the RTX 5090. Images under 16 px fall back to 4x_NMKD-Siax. GAN models (Siax, Remacri, Real-ESRGAN) amplify dithering into texture |
-| Engine | Milestone 2: plays the opening sequence from the original animation scripts with original timing and palette fades, then a scene viewer. Loads the original data files, swaps in the HD pack (H toggles), maps the mouse to 320x200 coordinates. Build with `cd engine && cargo run --release -- [game_dir] [hd_dir]`. Milestone 3: full intro with story text, and the sign-in screen (player list, typing, buttons, `players.dat` in the original format, saved per user). Milestone 4 (in progress): warehouse rooms render from the area maps; the player walks, runs, turns, jumps and crouches, stops at walls, goes through side doors, falls through holes and walks into puzzle doors. Not yet: puzzles, chimps, parts, vents, trampolines, pipes, sound |
+| Engine | Milestone 2: plays the opening sequence from the original animation scripts with original timing and palette fades, then a scene viewer. Loads the original data files, swaps in the HD pack (H toggles), maps the mouse to 320x200 coordinates. Build with `cd engine && cargo run --release -- [game_dir] [hd_dir]`. Milestone 3: full intro with story text, and the sign-in screen (player list, typing, buttons, `players.dat` in the original format, saved per user). Milestone 4 (in progress): warehouse rooms render from the area maps; the player walks, runs, turns, jumps and crouches, stops at walls, goes through side doors, falls through holes and floor gaps, rides vents and trampolines, takes the green pipe to the tube station and back, and walks into puzzle doors. Not yet: puzzles, chimps, parts, paddles, tube station menu, sound |
 
 ## Format notes (Gizmos & Gadgets, DOS)
 
@@ -116,11 +116,19 @@ The player runs the game's own entity script: 1033 (frames 1031) in three-floor 
 1034 (frames 1032) in six-floor rooms; the sprite groups carry their own palette record.
 Floors start at y 9 and are 52 or 26 pixels apart; the player stands 14 or 5 pixels below a
 floor's top. Room objects are matched by their collision flags (holes 0x1/0x2, puzzle doors
-0x4/0x8, side doors 0x10/0x20), and doors and holes lead to room `target & 0xf`.
+0x4/0x8, side doors 0x10/0x20, pipe 0x40, vents 0x80, trampolines 0x100, paddles
+0x200/0x400), and doors and holes lead to room `target & 0xf`. Animated objects (72 bytes)
+keep their frame sequence from word 19, ended by -1 (loops, vents) or -3 (plays once when
+set off, trampolines and paddles); their collision flags are word 31 and box words 32-35.
+Each six-floor room has jump tables per floor: a jump state started with the player's x in
+a listed range becomes the matching jump-onto-trampoline state (12 to 15, 13 to 14, 16 to
+19, 17 to 18). The second argument of MOVE_DY changes the floor index, so a fall counts
+as the lower floor before the pixels move. The green pipe leads to the tube station
+(room 0); a new game starts with the player coming down it.
 
 Which state each key starts is not decoded from the executable yet; it follows the state
 list in the Win32 notes. Keys: arrows walk, Shift or Ctrl runs, Space jumps, Down crouches,
-Up enters a puzzle door.
+Up enters a puzzle door or the green pipe; Down leaves the tube station.
 
 ## Animation
 - **Timing**: the PIT is set to 1193182 / 8192 = 145.65 Hz. A game frame is 4 ticks (about 36.4 fps). Seconds are converted with `* 146`.

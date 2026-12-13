@@ -32,12 +32,16 @@ pub mod cmd {
     pub const CHANGE_STATE: u16 = 6;
     pub const RESTORE_STATE: u16 = 7;
     pub const HIDE: u16 = 8;
+    /// Sets off the animation of the object the player is using (trampoline, paddle).
+    pub const ANIMATE_OBJECT: u16 = 9;
     pub const PICK_UP: u16 = 10;
     pub const TRANSITION: u16 = 11;
     pub const MOVE_DX: u16 = 12;
     pub const MOVE_DY: u16 = 13;
     pub const SET_X: u16 = 14;
     pub const SET_Y: u16 = 15;
+    /// x = object x + a (a = -32768: keep x).
+    pub const ALIGN_OBJECT: u16 = 21;
     pub const ALIGN_HOLE_LEFT: u16 = 40;
     pub const ALIGN_HOLE_RIGHT: u16 = 41;
     pub const GOTO_IF_HOLE: u16 = 42;

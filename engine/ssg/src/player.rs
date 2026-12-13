@@ -25,8 +25,12 @@ pub mod st {
     pub const TURN_TO_L: usize = 11;
     pub const JUMP_L: usize = 12;
     pub const JUMP_L_FAR: usize = 13;
+    pub const JUMP_L_FAR_ONTO: usize = 14;
+    pub const JUMP_L_ONTO: usize = 15;
     pub const JUMP_R: usize = 16;
     pub const JUMP_R_FAR: usize = 17;
+    pub const JUMP_R_FAR_ONTO: usize = 18;
+    pub const JUMP_R_ONTO: usize = 19;
     pub const LAND_L: usize = 20;
     pub const LAND_R: usize = 21;
     pub const CROUCH_L: usize = 26;
@@ -49,6 +53,11 @@ pub mod st {
     pub const DOOR_R: usize = 43;
     pub const FROM_DOOR_L: usize = 44;
     pub const FROM_DOOR_R: usize = 45;
+    pub const PIPE_UP: usize = 52;
+    pub const PIPE_DOWN: usize = 53;
+    pub const VENT_L: usize = 54;
+    pub const VENT_R: usize = 55;
+    // 56 and 57 (trampoline bounce) are reached from 14, 15, 18 and 19 by the scripts.
 }
 
 /// Game frames standing still before the impatient animation (about 8 seconds).
@@ -66,8 +75,10 @@ pub struct Input {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {
-    /// The script asked to leave the room (door, hole or puzzle door).
+    /// The script asked to leave the room (door, hole, pipe or puzzle door).
     Transition,
+    /// The script set off the animation of the object in use.
+    AnimateObject,
 }
 
 pub struct Player {
@@ -85,6 +96,15 @@ pub struct Player {
     pub last_dx: i32,
     /// Centre of the hole being fallen through, for the align commands.
     pub hole_cx: Option<i32>,
+    /// Floor index; MOVE_DY's second argument changes it (often before the pixels move).
+    pub floor: i32,
+    /// Set by SET_Y: the warehouse works the floor out from y again.
+    pub y_set: bool,
+    /// Set by the warehouse: a hole lies at `hole_cx` on the current floor (GOTO_IF_HOLE).
+    pub hole_below: bool,
+    /// Collision x of the vent or trampoline in use (ALIGN_OBJECT).
+    pub object_x: Option<i32>,
+    pub events: Vec<Event>,
 }
 
 impl Player {
@@ -101,6 +121,11 @@ impl Player {
             idle: 0,
             last_dx: 0,
             hole_cx: None,
+            floor: 0,
+            y_set: true,
+            hole_below: false,
+            object_x: None,
+            events: Vec::new(),
         };
         p.set(state);
         p
@@ -200,17 +225,22 @@ impl Player {
         }
     }
 
-    /// Runs the script for one game frame.
-    pub fn step(&mut self) -> Option<Event> {
+    /// True on the first game frame of a state, before its first step ran.
+    pub fn just_started(&self) -> bool {
+        self.pc == 0 && self.wait == 0
+    }
+
+    /// Runs the script for one game frame; events go to `self.events`.
+    pub fn step(&mut self) {
         self.last_dx = 0;
         if self.wait > 0 {
             self.wait -= 1;
-            return None;
+            return;
         }
         let script = self.script.clone();
         for _ in 0..64 {
-            let Some(state) = script.states.get(self.state) else { return None };
-            let Some(&op) = state.ops.get(self.pc) else { return None };
+            let Some(state) = script.states.get(self.state) else { return };
+            let Some(&op) = state.ops.get(self.pc) else { return };
             match op {
                 EOp::Frame { frame, dx, dy, flags } => {
                     self.x += dx as i32;
@@ -218,9 +248,9 @@ impl Player {
                     self.frame = Some((frame as usize, dy as i32, flags & 2 != 0));
                     self.pc += 1;
                     self.wait = state.speed.max(1) as i32 - 1;
-                    return None;
+                    return;
                 }
-                EOp::Cmd { cmd, a, b: _ } => match cmd {
+                EOp::Cmd { cmd, a, b } => match cmd {
                     cmd::RESTART => self.pc = 0,
                     cmd::GOTO => self.pc = a.max(0) as usize,
                     cmd::CHANGE_STATE => {
@@ -234,7 +264,21 @@ impl Player {
                     }
                     cmd::TRANSITION => {
                         self.pc += 1;
-                        return Some(Event::Transition);
+                        self.events.push(Event::Transition);
+                        return;
+                    }
+                    cmd::ANIMATE_OBJECT => {
+                        self.events.push(Event::AnimateObject);
+                        self.pc += 1;
+                    }
+                    cmd::ALIGN_OBJECT => {
+                        if let (Some(ox), false) = (self.object_x, a == i16::MIN) {
+                            self.x = ox + a as i32;
+                        }
+                        self.pc += 1;
+                    }
+                    cmd::GOTO_IF_HOLE => {
+                        self.pc = if self.hole_below { a.max(0) as usize } else { self.pc + 1 };
                     }
                     cmd::MOVE_DX => {
                         self.x += a as i32;
@@ -242,6 +286,7 @@ impl Player {
                     }
                     cmd::MOVE_DY => {
                         self.y += a as i32;
+                        self.floor += b as i32;
                         self.pc += 1;
                     }
                     cmd::SET_X => {
@@ -250,6 +295,7 @@ impl Player {
                     }
                     cmd::SET_Y => {
                         self.y = a as i32;
+                        self.y_set = true;
                         self.pc += 1;
                     }
                     cmd::SET_X_RIGHT => {
@@ -262,13 +308,12 @@ impl Player {
                         }
                         self.pc += 1;
                     }
-                    cmd::END => return None,
+                    cmd::END => return,
                     // Sounds, items, chimps and hints are not handled yet.
                     _ => self.pc += 1,
                 },
             }
         }
-        None
     }
 }
 

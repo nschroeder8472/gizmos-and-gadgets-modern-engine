@@ -47,16 +47,29 @@ pub struct StaticObject {
     pub coll: Rect16,
 }
 
-/// An animated room object (fans, conveyor parts...). Most fields are not decoded yet.
+/// An animated room object: vents (collision flag 0x80), trampolines (0x100) and paddles
+/// (0x200/0x400) in the six-floor rooms. Some fields are not decoded yet (`raw`).
 #[derive(Clone, Debug)]
 pub struct AnimatedObject {
     pub layer: u8,
     pub flags: u16,
     pub gfx: Rect16,
     pub sprite: ResourceId,
+    pub kind: i16,
+    /// Game frames per animation frame.
+    pub speed: i16,
+    /// Frame indices into the sprite group (word 19 on), ended by a negative word.
+    pub sequence: Vec<i16>,
+    /// The sequence repeats on its own (ended by -1, vents); otherwise (-3) it plays once
+    /// when the player sets it off.
+    pub looped: bool,
+    pub coll_flags: u16,
+    pub coll: Rect16,
     pub raw: Vec<i16>,
 }
 
+/// Five words per floor level. Obstacles: (flags, x, y, w, h). Jump tables: a jump state
+/// `a` started with the player's x in `b..b + c` lands on animated object `e`.
 #[derive(Clone, Copy, Debug)]
 pub struct LevelRecord {
     pub level: u8,
@@ -125,11 +138,18 @@ impl Area {
             for layer in 0..4u8 {
                 for _ in 0..hw(5 + layer as usize)? {
                     let raw = (0..36).map(|i| w(d, o + i * 2)).collect::<Result<Vec<_>, _>>()?;
+                    let seq_end = (19..30).find(|&i| raw[i] < 0).unwrap_or(30);
                     animated.push(AnimatedObject {
                         layer,
                         flags: raw[0] as u16,
                         gfx: Rect16 { x: raw[1], y: raw[2], w: raw[3], h: raw[4] },
                         sprite: ResourceId(raw[7] as u16),
+                        kind: raw[8],
+                        speed: raw[9],
+                        sequence: raw[19..seq_end].to_vec(),
+                        looped: raw.get(seq_end) == Some(&-1),
+                        coll_flags: raw[31] as u16,
+                        coll: Rect16 { x: raw[32], y: raw[33], w: raw[34], h: raw[35] },
                         raw,
                     });
                     o += 72;
