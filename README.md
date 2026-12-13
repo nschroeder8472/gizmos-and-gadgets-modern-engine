@@ -226,7 +226,7 @@ each type's data into puzzles (221 in all); `--json` prints everything.
 | type | module | where the puzzles are | puzzles | decoded |
 |---|---|---|---|---|
 | energy | 33cd | code: jump table in `33cd:1274` (`re/dump_energy_puzzles.py`) | 28 | yes, playable |
-| force (incline) | 3797 | exe data DS:0x2c62, 30 bytes each, read by `3797:030c` | 30 | partly |
+| force (incline) | 3797 | exe data DS:0x2c62, 30 bytes each, read by `3797:030c` | 30 | yes, playable |
 | gear | 3b2f | F 0x2002 + n: 23x12 peg grid, u16 count, 20-byte objects | 31 | yes, playable |
 | simple machines | 3938 | F 0x206d + n, 1392 bytes | 20 | no |
 | jigsaw | 3a4a | F 0x209c + n: ten 18-byte piece records; pictures in group 0x2088 + n | 20 | yes, playable |
@@ -349,6 +349,35 @@ disassembly; the Win32 version differs: it keeps its piece offsets in code and s
   and takes back the lowest one by clicking the hook.
 - **Tests:** the reactions, full hooks, and a search showing every puzzle can balance.
 
+### Force puzzle in the engine
+
+`engine/ssg/src/force.rs` plays the force (incline) puzzle (DOS module 3797). All its
+tables are read from the player's `ssg.exe`.
+
+- **Data (DS:0x2c62, 15 words each):** incline (0-2 adjustable, 3-5 fixed), the four
+  tools offered (oil, sand, rag, brush), the four balls offered (words 7, 8, 5, 6 for balls
+  0-3), starting gravity (-1 = no lever), the glowing hole, then the required incline
+  (6 = any), surface (4 = any), ball (5 = any) and gravity (4 = any).
+- **Distance (`3797:0b58`):** DS:0x3000[ball + surface + gravity + incline + force - 1],
+  with the terms at DS:0x2fe6, 0x2fee (the fourth ball always counts 2), 0x2ff4 (normal
+  without a lever) and 0x2ffa. Distances 4-11 are holes 0-7; below 4 the ball rolls back;
+  12 flies past.
+- **Shot (`3797:0c33`):** the climb follows DS:0x3168 with y per incline group
+  (DS:0x3170, 0x321a, 0x32c4); the flight follows per-distance far pointers (x at
+  DS:0x3110, y at 0x3134, 0x31e6, 0x3290). The requirements are checked after every shot
+  (`3797:023c`).
+- **Tools:** oil and sand replace each other; the rag removes oil, the brush sand. Each
+  plays its step script (D 0x114b-0x1156: `0x7ffd x y frame 0` moves, `0x7ffe` shows,
+  `0x7fff` ends) with frames from x01 0x1157-0x1162, chosen by incline % 3.
+- **Controls:** the plunger is dragged right, one notch per 3 px (0-7); the gravity lever
+  follows the pointer, or a label is clicked; clicking the upper or lower part of the
+  incline makes it steeper or flatter.
+- **Pictures:** these groups store their pictures as `P` sub-records with raw (version 0)
+  LPX data, whose key colour marks the background. The frame lister and the decoder
+  handle both.
+- **Differences:** the ball is not clipped as it drops into a hole; no sounds.
+- **Tests:** every puzzle has a solving setting; shot paths; tool script parsing.
+
 ### Puzzle doors
 
 Doors have no puzzle of their own. The puzzle scene (`38e2:0000`, main scene 9) picks
@@ -374,7 +403,7 @@ With Enter on the solved message (DS:0xb144) the player comes out of the other e
 open door always leads to its other end.
 
 The engine follows all of this (`puzzles.rs`, `Warehouse::solve_door`). Only the energy, gear,
-jigsaw and balance puzzles are playable, so the picker draws again when it lands on another type. Solved flags last for the session; the original keeps
+jigsaw, balance and force puzzles are playable, so the picker draws again when it lands on another type. Solved flags last for the session; the original keeps
 them with the player.
 
 ## Animation

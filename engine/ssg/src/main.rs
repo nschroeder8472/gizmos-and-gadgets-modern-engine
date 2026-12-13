@@ -30,6 +30,7 @@ mod assets;
 mod balance;
 mod energy;
 mod exe;
+mod force;
 mod gear;
 mod intro;
 mod jigsaw;

@@ -161,7 +161,19 @@ impl Assets {
             None => rec.data,
             Some(s) => rec.group().ok()?.into_iter().nth(s as usize)?.data,
         };
-        Image::parse(&data).ok()
+        let mut img = Image::parse(&data).ok()?;
+        // Raw (version 0) pictures in groups, such as the force puzzle's balls, mark their
+        // background with the key colour, as the extracted PNGs do; full-screen raw
+        // backgrounds are left opaque.
+        if pic.sub.is_some() && data.get(4..6) == Some(&[0, 0]) {
+            let key = img.key as u8;
+            for p in img.pixels.iter_mut() {
+                if *p == Some(key) {
+                    *p = None;
+                }
+            }
+        }
+        Some(img)
     }
 
     pub fn sprite(&mut self, pic: PicRef, pal: &Palette) -> Option<Sprite> {

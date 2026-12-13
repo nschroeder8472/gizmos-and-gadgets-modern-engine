@@ -135,7 +135,7 @@ impl ResourceSet {
 
 impl Record {
     /// Indices of the drawable sub-records of a group, as the sprite loader (`15df:023b`)
-    /// numbers them: palette fragments (`P`) are skipped and a sub-record whose payload
+    /// numbers them: palette fragments (`P` without a picture) are skipped and a sub-record whose payload
     /// starts with a zero byte ends the list.
     pub fn frame_indices(subs: &[Record]) -> Vec<usize> {
         let mut out = Vec::new();
@@ -143,7 +143,9 @@ impl Record {
             if r.data.first().copied().unwrap_or(0) == 0 {
                 break;
             }
-            if r.kind != b'P' {
+            // `P` sub-records are palette fragments, except in groups whose pictures are
+            // stored under that kind (the force puzzle's balls, plunger and inclines)
+            if r.kind != b'P' || r.data.starts_with(b"LPX\x1a") {
                 out.push(i);
             }
         }
