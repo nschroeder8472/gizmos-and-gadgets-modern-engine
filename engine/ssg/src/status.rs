@@ -307,10 +307,6 @@ impl StatusBar {
             p.colors[SCHEMES[0][i] as usize] = pal.colors[c as usize];
         }
         let frames = assets.frame_indices(ResourceId(DIGITS));
-        // an HD picture is drawn in the green of the original digits; recoloured rows use
-        // the original pixels
-        let hd = assets.use_hd;
-        assets.use_hd = hd && scheme == 0;
         let mut div = 10u32.pow(n - 1);
         for i in 0..n {
             let d = (value / div % 10) as usize;
@@ -319,7 +315,6 @@ impl StatusBar {
                 scr.draw(&s, vec2(at.x + 11.0 * i as f32, at.y));
             }
         }
-        assets.use_hd = hd;
     }
 }
 

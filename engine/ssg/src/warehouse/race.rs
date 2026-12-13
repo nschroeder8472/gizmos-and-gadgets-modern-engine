@@ -716,16 +716,13 @@ impl Warehouse {
             scr.draw(&s, vec2(0.0, 0.0));
         }
         // 3dd6:01ca adds Morty first: the player's vehicle is drawn over his
-        let hd = assets.use_hd;
         for (car, pal) in [(&race.cars[1], &race.palette), (&race.cars[0], &race.player_palette)] {
             let (x, y, f) = car.at;
             let frames = assets.frame_indices(car.frames);
             let Some(&sub) = frames.get(f.max(0) as usize) else { continue };
-            assets.use_hd = hd && car.id == 2;
             if let Some(s) = assets.sprite(PicRef::sub(car.frames.0, sub as u16), pal) {
                 scr.draw(&s, vec2(x as f32, y as f32));
             }
-            assets.use_hd = hd;
         }
     }
 

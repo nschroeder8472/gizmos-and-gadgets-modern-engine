@@ -8,7 +8,9 @@
 //! whose colours come from the scene). A palette-specific variant `<stem>@<hash>.png` is
 //! preferred over the plain `<stem>.png`; `hash` is [`palette_hash`] as 16 hex digits.
 //! With a palette log enabled the engine records every (picture, palette) pair it draws,
-//! so the pipeline can produce exactly those variants.
+//! so the pipeline can produce exactly those variants. A plain `<stem>.png` was upscaled
+//! with a guessed palette, so it is recoloured to the real one when drawn (see
+//! [`crate::recolor`]).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -199,14 +201,19 @@ impl Assets {
         if self.use_hd {
             if let Some(dir) = &self.hd_dir {
                 let stem = pic.file_stem();
-                let file = [format!("{stem}@{hash:016x}.png"), format!("{stem}.png")]
-                    .into_iter()
-                    .map(|f| dir.join(f))
-                    .find(|p| p.is_file());
-                if let Some(bytes) = file.and_then(|f| std::fs::read(f).ok()) {
-                    let t = Texture2D::from_file_with_format(&bytes, Some(ImageFormat::Png));
-                    t.set_filter(FilterMode::Linear);
-                    sprite = Some(Sprite { texture: t, logical, hd: true });
+                let exact = dir.join(format!("{stem}@{hash:016x}.png"));
+                let plain = dir.join(format!("{stem}.png"));
+                let file = [(exact, true), (plain, false)].into_iter().find(|(p, _)| p.is_file());
+                if let Some((bytes, exact)) = file.and_then(|(f, e)| std::fs::read(f).ok().map(|b| (b, e))) {
+                    if let Ok(mut hd) = macroquad::texture::Image::from_file_with_format(&bytes, Some(ImageFormat::Png)) {
+                        if !exact {
+                            let (w, h) = (hd.width as usize, hd.height as usize);
+                            crate::recolor::recolor(&mut hd.bytes, w, h, &img, pal);
+                        }
+                        let t = Texture2D::from_image(&hd);
+                        t.set_filter(FilterMode::Linear);
+                        sprite = Some(Sprite { texture: t, logical, hd: true });
+                    }
                 }
             }
         }

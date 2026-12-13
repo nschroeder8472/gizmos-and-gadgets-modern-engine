@@ -530,15 +530,12 @@ impl Warehouse {
             }
         }
         // the vehicle
-        let hd = assets.use_hd;
         for (part, r, _) in self.vehicle_pieces(assets, &pal) {
             let Some(def) = self.part_defs.get(part as usize) else { continue };
             let painted = self.painted(part, &pal);
-            assets.use_hd = hd && painted.is_none();
             if let Some(s) = part_picture(assets, def.vehicle_pic, painted.as_ref().unwrap_or(&pal)) {
                 scr.draw(&s, vec2(r.x, r.y));
             }
-            assets.use_hd = hd;
         }
         let st = self.station.as_ref().unwrap();
         let mut actors: Vec<&Actor> = Vec::new();

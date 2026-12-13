@@ -47,7 +47,7 @@ the working directory for imports.
 |---|---|
 | Container and codec | Done: 1898/1898 resources decode |
 | Images (LPX v0/v1) | Done: 502 top-level images plus the images inside groups, 2959 PNGs in all |
-| Palettes | Scene backgrounds are exact (12 pairs from code plus the N+1 rule). Sprites are heuristic in the pipeline; the engine logs the palette each picture is really drawn with (`SSG_PALETTE_LOG`) and `pipeline/hd_variants.py` renders those for upscaling as `<stem>@<hash>.png` |
+| Palettes | Scene backgrounds are exact (12 pairs from code plus the N+1 rule). Sprites are heuristic in the pipeline; the engine logs the palette each picture is really drawn with (`SSG_PALETTE_LOG`) and `pipeline/hd_variants.py` renders those for upscaling as `<stem>@<hash>.png`. A plain `<stem>.png` (upscaled with the guessed palette, frame by frame) is recoloured when drawn: the colour the upscale gave each palette index is measured on the HD picture over the original's pixels of that index, and every HD pixel moves by real minus measured colour, blended over the four nearest original pixels (`engine/ssg/src/recolor.rs`). This fixes wrong colours (black chimps, dark doors) and colours jumping between animation frames |
 | Delta animations (archive 3 `D`) | Done: 202 frames, the movie of Morty winning a race and flying off in his blimp. The extracted PNGs use a stand-in palette |
 | Text (`S T H`) | Extracted |
 | Fonts (`F`, `fnt\x1a`) | Done: fonts 0009 and 000a (1-bit glyphs). The other `F` records in archive 2 are not fonts |

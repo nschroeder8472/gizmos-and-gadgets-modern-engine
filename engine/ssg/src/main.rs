@@ -43,6 +43,7 @@ mod players;
 mod puzzle_screen;
 mod puzzle_ui;
 mod puzzles;
+mod recolor;
 mod screen;
 mod signin;
 mod simple;
