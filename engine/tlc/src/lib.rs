@@ -2,12 +2,14 @@
 //! *Super Solvers: Gizmos & Gadgets* (1993). See the project README for the
 //! reverse-engineering notes behind each format.
 
+pub mod actor;
 pub mod anim;
 pub mod archive;
 pub mod codec;
 pub mod lpx;
 pub mod palette;
 
+pub use actor::{AnimDef, Op, Step};
 pub use archive::{Archive, Record, ResourceId, ResourceSet};
 pub use lpx::Image;
 pub use palette::{Palette, PaletteFragment};

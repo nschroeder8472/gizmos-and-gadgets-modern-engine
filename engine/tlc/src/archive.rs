@@ -132,3 +132,21 @@ impl ResourceSet {
         v
     }
 }
+
+impl Record {
+    /// Indices of the drawable sub-records of a group, as the sprite loader (`15df:023b`)
+    /// numbers them: palette fragments (`P`) are skipped and a sub-record whose payload
+    /// starts with a zero byte ends the list.
+    pub fn frame_indices(subs: &[Record]) -> Vec<usize> {
+        let mut out = Vec::new();
+        for (i, r) in subs.iter().enumerate() {
+            if r.data.first().copied().unwrap_or(0) == 0 {
+                break;
+            }
+            if r.kind != b'P' {
+                out.push(i);
+            }
+        }
+        out
+    }
+}

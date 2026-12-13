@@ -1,20 +1,29 @@
 //! Super Solvers: Gizmos & Gadgets, reimplemented engine.
 //!
-//! Milestone 1: a scene viewer. It loads the original data files, renders the full-screen
-//! scenes with their exact palettes, swaps in HD art when a pack is present, and maps
-//! the mouse to the original 320x200 coordinates.
+//! Plays the opening sequence (animated, from the original scripts), then a scene viewer.
+//! It loads the original data files, renders with the exact palettes, swaps in HD art when
+//! a pack is present, and maps the mouse to the original 320x200 coordinates.
 //!
 //! usage: ssg [game_dir] [hd_dir]
 //!   game_dir  folder with gizmo00N.dat and ssg.exe (default: auto-detect)
 //!   hd_dir    folder of upscaled PNGs (optional)
-//! keys: Left/Right = scene, H = toggle HD, Esc = quit
+//! keys: Enter/Space/click = skip intro, Left/Right = scene, I = replay intro,
+//!       H = toggle HD, Esc = quit
+//!
+//! Testing hooks: SSG_SHOT=<prefix> saves every viewer scene and exits;
+//! SSG_SHOT_INTRO=<prefix> saves the intro every half second and exits when it ends;
+//! SSG_PALETTE_LOG=<file.json> records every (picture, palette) pair drawn, written on exit.
 
+mod anim;
 mod assets;
+mod exe;
+mod intro;
 mod screen;
 
 use std::path::PathBuf;
 
 use assets::{Assets, PicRef};
+use intro::Intro;
 use macroquad::prelude::*;
 use screen::Screen;
 
@@ -88,13 +97,57 @@ async fn main() {
         },
     };
 
-    // SSG_SHOT=<prefix>: render every scene once, save <prefix>_<n>.png, then exit (for testing)
+    let palette_log = std::env::var("SSG_PALETTE_LOG").ok().map(PathBuf::from);
+    if palette_log.is_some() {
+        assets.palette_log = Some(Default::default());
+    }
     let shot = std::env::var("SSG_SHOT").ok();
-    let mut frame = 0u32;
+    let intro_shot = std::env::var("SSG_SHOT_INTRO").ok();
+    let mut intro = (shot.is_none()).then(|| Intro::new(&mut assets));
+    let (mut frame, mut shot_clock, mut shot_n) = (0u32, 0.0f32, 0u32);
     let mut scene = 0usize;
     loop {
+        if is_key_pressed(KeyCode::H) && assets.has_hd() {
+            assets.use_hd = !assets.use_hd;
+        }
+        let scr = Screen::fit();
+        clear_background(BLACK);
+        let mode = if assets.use_hd { "HD" } else { "original" };
+
+        if let Some(it) = intro.as_mut() {
+            let skip = [KeyCode::Enter, KeyCode::Space, KeyCode::Escape].iter().any(|k| is_key_pressed(*k))
+                || is_mouse_button_pressed(MouseButton::Left);
+            if skip {
+                it.skip();
+            }
+            // fixed step when recording so frames are reproducible
+            let dt = if intro_shot.is_some() { 1.0 / 60.0 } else { get_frame_time().min(0.1) };
+            it.update(&mut assets, dt);
+            it.draw(&mut assets, &scr);
+            if let Some(prefix) = &intro_shot {
+                shot_clock += dt;
+                if shot_clock >= 0.5 {
+                    shot_clock -= 0.5;
+                    get_screen_data().export_png(&format!("{prefix}_{shot_n:03}_p{}.png", it.part()));
+                    shot_n += 1;
+                }
+            }
+            if it.done {
+                if intro_shot.is_some() {
+                    break;
+                }
+                intro = None;
+            }
+            next_frame().await;
+            continue;
+        }
+
         if is_key_pressed(KeyCode::Escape) {
             break;
+        }
+        if is_key_pressed(KeyCode::I) {
+            intro = Some(Intro::new(&mut assets));
+            continue;
         }
         if is_key_pressed(KeyCode::Right) {
             scene = (scene + 1) % SCENES.len();
@@ -102,21 +155,15 @@ async fn main() {
         if is_key_pressed(KeyCode::Left) {
             scene = (scene + SCENES.len() - 1) % SCENES.len();
         }
-        if is_key_pressed(KeyCode::H) && assets.has_hd() {
-            assets.use_hd = !assets.use_hd;
-        }
 
         let (name, pic, pal) = SCENES[scene];
         let palette = assets.palette(pal);
-        let scr = Screen::fit();
-        clear_background(BLACK);
         if let Some(s) = assets.sprite(PicRef::top(pic), &palette) {
             scr.draw(&s, vec2(0.0, 0.0));
         }
 
         let mouse = scr.mouse().map(|m| format!("({:.0}, {:.0})", m.x, m.y)).unwrap_or_default();
-        let mode = if assets.use_hd { "HD" } else { "original" };
-        let hud = format!("{name}  [{pic:04x}]  {mode}  {mouse}   <-/-> scene, H toggle HD, Esc quit");
+        let hud = format!("{name}  [{pic:04x}]  {mode}  {mouse}   <-/-> scene, I intro, H toggle HD, Esc quit");
         draw_rectangle(0.0, 0.0, screen_width(), 26.0, Color::new(0.0, 0.0, 0.0, 0.6));
         draw_text(&hud, 8.0, 19.0, 22.0, WHITE);
         if let Some(prefix) = &shot {
@@ -135,5 +182,10 @@ async fn main() {
             }
         }
         next_frame().await;
+    }
+    if let Some(p) = palette_log {
+        if let Err(e) = assets.write_palette_log(&p) {
+            eprintln!("palette log {}: {e}", p.display());
+        }
     }
 }

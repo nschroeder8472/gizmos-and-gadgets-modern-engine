@@ -40,3 +40,29 @@ fn every_record_matches_reference() {
     assert!(checked > 1800, "only {checked} compared");
     assert_eq!(images, 502);
 }
+
+#[test]
+fn animation_definitions_parse() {
+    let game = root().join("super-solvers-gizmos-gadgets");
+    if !game.exists() {
+        eprintln!("game files missing; skipped");
+        return;
+    }
+    let set = ResourceSet::open_dir(&game, "gizmo").unwrap();
+    let mut defs = 0;
+    for id in set.ids() {
+        let rec = set.get(id).unwrap();
+        if rec.kind != b'A' && rec.kind != b'S' {
+            continue;
+        }
+        if let Ok(def) = tlc::AnimDef::parse(&rec.data) {
+            defs += 1;
+            // every frame group is a group record and every step decodes to a known op
+            assert_eq!(set.get(def.frames).unwrap().kind, 0x01, "{id}: frame group");
+            for s in def.sequences.iter().flat_map(|q| &q.steps) {
+                assert!(!matches!(s.decode(), tlc::Op::Unknown(_)), "{id}: {s:?}");
+            }
+        }
+    }
+    assert_eq!(defs, 25);
+}

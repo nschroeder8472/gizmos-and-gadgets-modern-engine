@@ -34,8 +34,12 @@ impl Screen {
 
     /// Draws a sprite with its top-left corner at logical position `at`.
     pub fn draw(&self, s: &Sprite, at: Vec2) {
+        self.draw_tinted(s, at, WHITE);
+    }
+
+    pub fn draw_tinted(&self, s: &Sprite, at: Vec2, tint: Color) {
         let dest = s.logical * self.scale;
-        draw_texture_ex(&s.texture, self.to_window(at).x, self.to_window(at).y, WHITE,
+        draw_texture_ex(&s.texture, self.to_window(at).x, self.to_window(at).y, tint,
             DrawTextureParams { dest_size: Some(dest), ..Default::default() });
     }
 }

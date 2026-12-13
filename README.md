@@ -47,14 +47,15 @@ the working directory for imports.
 |---|---|
 | Container and codec | Done: 1898/1898 resources decode |
 | Images (LPX v0/v1) | Done: 502 top-level images plus the images inside groups, 2959 PNGs in all |
-| Palettes | Scene backgrounds are exact (12 pairs from code plus the N+1 rule). Sprites are heuristic: their true palette is whichever scene draws them, which needs scene data |
+| Palettes | Scene backgrounds are exact (12 pairs from code plus the N+1 rule). Sprites are heuristic in the pipeline; the engine logs the palette each picture is really drawn with (`SSG_PALETTE_LOG`) and `pipeline/hd_variants.py` renders those for upscaling as `<stem>@<hash>.png` |
 | Delta animations (archive 3 `D`) | Done: 202 frames (ending cutscene etc.) |
 | Text (`S T H`) | Extracted |
 | Fonts (`F`, `fnt\x1a`) | Not decoded yet: header `ver, nchars, height, ?`, a u16 offset table, then glyph bitmaps |
 | `R` | Race track paths: 6-byte records (x, y, flag) |
-| `A W I`, structured `D`, `L M` group sub-records | Not yet decoded. Likely scene, area and puzzle tables, to be read from the engine code |
+| Animations (`A`, some `S`) and placements (`I`) | Done: 25 animation definitions, script tables in the exe, `I` placement lists. See format notes |
+| `W`, structured `D`, `L M` group sub-records, big `A` 0347-034f | Not yet decoded. `W` 11d6+n is loaded per building |
 | AI upscale | SeedVR2 7B fp8 through ComfyUI is the chosen model. It turns dithered gradients into smooth tones, keeps text legible and takes about 1 s per screen on the RTX 5090. Images under 16 px fall back to 4x_NMKD-Siax. GAN models (Siax, Remacri, Real-ESRGAN) amplify dithering into texture |
-| Engine | Milestone 1: a scene viewer that loads the original data files, uses exact scene palettes, swaps in the HD pack with a toggle, and maps the mouse to 320x200 coordinates. Build with `cd engine && cargo run --release -- [game_dir] [hd_dir]` |
+| Engine | Milestone 2: plays the opening sequence from the original animation scripts with original timing and palette fades, then a scene viewer. Loads the original data files, swaps in the HD pack (H toggles), maps the mouse to 320x200 coordinates. Build with `cd engine && cargo run --release -- [game_dir] [hd_dir]`. Not yet: speech text (fonts), sound |
 
 ## Format notes (Gizmos & Gadgets, DOS)
 
@@ -92,6 +93,21 @@ the working directory for imports.
     | 192-255 | race tracks |
 
 - **Group** (type 0x01): a u16 offset table of sub-records, each `type, 0, payload`.
+  - Sprite frames are numbered over the non-`P` sub-records; one whose payload starts with 0 ends the list (`15df:023b`).
+- **Placement list** (`I` sub-records in a group): `I (x, y)` then the picture it places, ended by `x = -1` (`2c11:03a7`).
+
+### Animation
+- **Timing**: the PIT is set to 1193182 / 8192 = 145.65 Hz. A game frame is 4 ticks (about 36.4 fps). Seconds are converted with `* 146`.
+- **Animation definition** (`A`, also some `S` records), run by `174b:001a`:
+  - 25-word header: word 0x0c = frame group, word 0x16 = sequence count n. Then n far-pointer slots.
+  - Each sequence: 5-word header (word 0 = speed: frames between steps minus one, word 4 = step count), then 5-word steps `op, a, b, flags, slot`.
+  - `op >= 0` shows that frame at base + (a, b) and ends the tick; flags bit 15 hides it.
+  - Commands: -1000 end (removed), -2 hold last frame, -1 restart, -4 goto a, -8 hide, -14/-15 set base x/y,
+    -12 add to x, -34/-35 random x/y in [a, b), -36 play sound a, -37 stop sound, -45 wait for sound, -39 sleep a seconds.
+- **Script table** (in the exe data segment, run by `2c11:0000`): `count, far ptr` to count lists of words.
+  A positive word starts that animation and waits for it to finish; `-2 n` waits n frames; `-1` ends the channel.
+  Channels run in parallel and are drawn in channel order. The opening uses DS:0x2090, 0x2096, 0x209c and 0x20a2.
+- **Screen buffers**: rows 0-199 are the visible screen, rows 200-399 a saved copy. `1399:02a2` saves a rectangle and `1399:0233` restores it, which is how title text is cleared.
 - **gizmo004.dat** is a bare picture: u16 w, u16 h, then raw pixels (280x163).
 
 ## Prior art

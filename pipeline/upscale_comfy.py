@@ -108,6 +108,9 @@ def main():
     ap.add_argument("--color", default="lab")
     ap.add_argument("--dedither", type=int, default=0)
     ap.add_argument("--min-side", type=int, default=16, help="skip images smaller than this (use GAN result)")
+    ap.add_argument("--pad-small", type=int, default=0,
+                    help="pad images smaller than this many pixels (edge colours) instead of skipping them")
+    ap.add_argument("--skip-existing", action="store_true")
     ap.add_argument("--server", default="http://127.0.0.1:8188")
     a = ap.parse_args()
 
@@ -116,8 +119,10 @@ def main():
     only = set(filter(None, a.only.split(",")))
     files = sorted(f for f in os.listdir(a.in_dir) if f.endswith(".png") and (not only or f[:-4] in only))
     for i, fn in enumerate(files):
+        if a.skip_existing and os.path.exists(os.path.join(a.out_dir, fn)):
+            continue
         im = Image.open(os.path.join(a.in_dir, fn)).convert("RGBA")
-        if min(im.size) < a.min_side:
+        if min(im.size) < max(a.min_side, 1) and not a.pad_small:
             continue
         rgba = np.array(im)
         mask = rgba[..., 3] > 127
@@ -125,12 +130,17 @@ def main():
         if a.dedither:
             rgb = dedither(rgb, mask, a.dedither)
         rgb = bleed(rgb, mask)
+        if a.pad_small and min(im.size) < a.pad_small:
+            pw, ph = max(0, a.pad_small - im.width), max(0, a.pad_small - im.height)
+            rgb = np.pad(rgb, ((0, ph), (0, pw), (0, 0)), mode="edge")
         buf = io.BytesIO()
         Image.fromarray(rgb).save(buf, "PNG")
         name = c.upload(buf.getvalue(), fn)
         t0 = time.time()
         out = c.run(workflow(name, a.scale, a.unet, a.vae, a.resize, a.color)).convert("RGB")
         tw, th = round(im.width * a.scale), round(im.height * a.scale)
+        if a.pad_small and min(im.size) < a.pad_small:
+            out = out.crop((0, 0, tw, th))
         if out.size != (tw, th):  # SeedVR2 pads to multiples of 16
             out = out.crop((0, 0, tw, th)) if out.width >= tw and out.height >= th else out.resize((tw, th), Image.LANCZOS)
         if mask.all():
