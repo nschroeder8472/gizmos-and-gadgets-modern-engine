@@ -14,6 +14,15 @@
 
 use crate::anim::Rng;
 
+/// How a puzzle screen ended.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Outcome {
+    /// Solved; `go_through` when the player pressed Enter on the solved message ("Press
+    /// Enter to go through the door", DS:0xb144), otherwise they stay in front of the door.
+    Solved { go_through: bool },
+    Left,
+}
+
 /// Puzzle types in the order of the dispatch in `38e2:00d4`, with their overlay modules.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum PuzzleType {

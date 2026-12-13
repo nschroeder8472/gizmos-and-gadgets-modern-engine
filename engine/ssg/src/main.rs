@@ -19,18 +19,20 @@
 //! SSG_TRACE_STATES=1 prints every player state change;
 //! SSG_SHOT_ROOMS=<prefix> saves every warehouse room of every level and exits;
 //! SSG_PALETTE_LOG=<file.json> records every (picture, palette) pair drawn, written on exit;
-//! SSG_SHOT_PUZZLE=<prefix> opens energy puzzle SSG_PUZZLE (0-27), plays the clicks in
-//! SSG_CLICKS ("x,y x,y ...", logical coordinates, one every 10 frames) and saves a picture
-//! after each. A walk capture that enters a closed puzzle door solves the puzzle at once and
+//! SSG_SHOT_PUZZLE=<prefix> opens puzzle SSG_PUZZLE (0-based) of type SSG_PUZZLE_TYPE
+//! (energy or gear, default energy), plays the inputs in SSG_CLICKS (logical coordinates, one
+//! every 10 frames: "x,y" click, "x,y>x2,y2" drag, "enter") and saves a picture after each. A walk capture that enters a closed puzzle door solves the puzzle at once and
 //! goes through the door.
 
 mod anim;
 mod assets;
 mod energy;
 mod exe;
+mod gear;
 mod intro;
 mod player;
 mod players;
+mod puzzle_screen;
 mod puzzles;
 mod screen;
 mod signin;
@@ -148,22 +150,23 @@ async fn main() {
         warehouse = Some(wh);
     }
     let puzzle_shot = std::env::var("SSG_SHOT_PUZZLE").ok();
-    let mut puzzle: Option<(energy::EnergyScreen, Option<(usize, usize)>)> = None;
+    let mut puzzle: Option<(puzzle_screen::PuzzleScreen, Option<(usize, usize)>)> = None;
     let mut book = puzzles::Book::new(&assets.exe.puzzle_counts().unwrap_or_default());
     let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u32).unwrap_or(1);
     let mut puzzle_rng = anim::Rng::new(seed);
-    // Only the energy puzzle is playable so far; the picker draws again on other types.
-    let playable = |t: puzzles::PuzzleType| t == puzzles::PuzzleType::Energy;
+    // The picker draws again when it lands on a type that is not playable yet.
+    let playable = puzzle_screen::PuzzleScreen::playable;
     if puzzle_shot.is_some() {
         intro = None;
         let n = std::env::var("SSG_PUZZLE").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
-        puzzle = energy::EnergyScreen::new(&mut assets, n).map(|p| (p, None));
+        let t = match std::env::var("SSG_PUZZLE_TYPE").as_deref() {
+            Ok("gear") => puzzles::PuzzleType::Gear,
+            _ => puzzles::PuzzleType::Energy,
+        };
+        puzzle = puzzle_screen::PuzzleScreen::new(&mut assets, t, n).map(|p| (p, None));
     }
-    let clicks: Vec<Vec2> = std::env::var("SSG_CLICKS")
-        .unwrap_or_default()
-        .split_whitespace()
-        .filter_map(|t| t.split_once(',').and_then(|(a, b)| Some(vec2(a.parse().ok()?, b.parse().ok()?))))
-        .collect();
+    let clicks: Vec<puzzle_screen::ScriptInput> =
+        std::env::var("SSG_CLICKS").unwrap_or_default().split_whitespace().filter_map(puzzle_screen::ScriptInput::parse).collect();
     let (mut frame, mut shot_clock, mut shot_n) = (0u32, 0.0f32, 0u32);
     let mut scene = 0usize;
     loop {
@@ -238,15 +241,14 @@ async fn main() {
         if let Some((pz, door)) = puzzle.as_mut() {
             if walk_shot.is_some() {
                 // a walk capture solves the puzzle and goes through the door
-                pz.solve_now(&assets);
-                pz.press_enter(&assets);
+                pz.solve_and_go_through(&assets);
             } else if puzzle_shot.is_some() {
                 pz.tick(1.0 / 60.0);
             } else {
                 pz.update(&assets, &scr, get_frame_time().min(0.1) as f64);
             }
             pz.draw(&mut assets, &scr);
-            let hud = format!("{} puzzle {}  {mode}   click dots to draw, Esc leave", puzzles::PuzzleType::Energy.name(), pz.number + 1);
+            let hud = format!("{} puzzle {}  {mode}   {}", pz.kind().name(), pz.number() + 1, pz.help());
             draw_rectangle(0.0, 0.0, screen_width(), 26.0, Color::new(0.0, 0.0, 0.0, 0.6));
             draw_text(&hud, 8.0, 19.0, 22.0, WHITE);
             if let Some(prefix) = &puzzle_shot {
@@ -255,14 +257,14 @@ async fn main() {
                     let k = (frame / 10) as usize;
                     get_screen_data().export_png(&format!("{prefix}_{k:02}.png"));
                     match clicks.get(k - 1) {
-                        Some(&c) => pz.click(&assets, c),
+                        Some(c) => pz.script(&assets, c),
                         None => break,
                     }
                 }
             }
-            if let Some(out) = pz.outcome {
-                if let energy::Outcome::Solved { go_through } = out {
-                    book.mark_solved(puzzles::PuzzleType::Energy, pz.number);
+            if let Some(out) = pz.outcome() {
+                if let puzzles::Outcome::Solved { go_through } = out {
+                    book.mark_solved(pz.kind(), pz.number());
                     if let (Some(wh), Some((room, d))) = (warehouse.as_mut(), *door) {
                         wh.solve_door(&mut assets, room, d, go_through);
                     }
@@ -276,8 +278,8 @@ async fn main() {
         if let Some(wh) = warehouse.as_mut() {
             let request = wh.puzzle_request.take().map(Some).or_else(|| is_key_pressed(KeyCode::P).then_some(None));
             if let Some(door) = request {
-                if let Some((_, n)) = book.choose(&mut puzzle_rng, playable) {
-                    puzzle = energy::EnergyScreen::new(&mut assets, n).map(|p| (p, door));
+                if let Some((t, n)) = book.choose(&mut puzzle_rng, playable) {
+                    puzzle = puzzle_screen::PuzzleScreen::new(&mut assets, t, n).map(|p| (p, door));
                 }
             }
             let (mut level, mut room) = (wh.level, wh.room);

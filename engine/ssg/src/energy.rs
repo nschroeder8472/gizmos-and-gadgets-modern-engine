@@ -20,6 +20,7 @@ use tlc::{Palette, ResourceId};
 
 use crate::assets::{Assets, PicRef};
 use crate::exe::{EnergyLayout, EnergyPuzzle};
+use crate::puzzles::Outcome;
 use crate::screen::Screen;
 use crate::text::Text;
 
@@ -47,14 +48,6 @@ const ERASER: usize = 1;
 const PENCIL_REGION: usize = 2;
 const HINT: usize = 3;
 const CHECK: usize = 4;
-
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Outcome {
-    /// Solved; `go_through` when the player pressed Enter on the solved message ("Press
-    /// Enter to go through the door"), otherwise they stay in front of the door.
-    Solved { go_through: bool },
-    Left,
-}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Tool {

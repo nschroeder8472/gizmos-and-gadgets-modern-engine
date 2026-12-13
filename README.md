@@ -225,9 +225,9 @@ each type's data into puzzles (221 in all); `--json` prints everything.
 
 | type | module | where the puzzles are | puzzles | decoded |
 |---|---|---|---|---|
-| energy | 33cd | code: jump table in `33cd:1274` (`re/dump_energy_puzzles.py`) | 28 | yes |
+| energy | 33cd | code: jump table in `33cd:1274` (`re/dump_energy_puzzles.py`) | 28 | yes, playable |
 | force (incline) | 3797 | exe data DS:0x2c62, 30 bytes each, read by `3797:030c` | 30 | partly |
-| gear | 3b2f | F 0x2002 + n: 23x12 peg grid, u16 count, 20-byte objects | 31 | yes |
+| gear | 3b2f | F 0x2002 + n: 23x12 peg grid, u16 count, 20-byte objects | 31 | yes, playable |
 | simple machines | 3938 | F 0x206d + n, 1392 bytes | 20 | no |
 | jigsaw | 3a4a | F 0x209c + n, 180 bytes | 20 | no |
 | electricity | 3083 | F 0x20bf + n, 280 bytes | 30 | no |
@@ -263,6 +263,47 @@ Not reproduced yet:
 P opens a puzzle from the warehouse. `SSG_SHOT_PUZZLE` captures a scripted session (see
 `main.rs`).
 
+### Gear puzzle in the engine
+
+`engine/ssg/src/gear.rs` plays the gear puzzle (DOS module 3b2f). The DOS decompile of that
+module is mostly broken, so it was read from the disassembly; the Win32 version names the
+same routines (`gear_*_handler`).
+
+- **Data (F 0x2002 + n):** 276 grid bytes (23 x 12, 1 = axle), u16 object count at 0x114,
+  20-byte objects from 0x116: type, frame, x, y, length, then run-time words (direction,
+  visited, saved frame and position). Object 0 is the crank.
+- **Coordinates:** gears and the crank sit on grid points 9 px apart (point (x, y) at
+  (x * 9 + 0x60, y * 9 + 0x27)). Bars and buttons count along their axis in thirds of a
+  point, and a bar's length counts 6-px pieces.
+- **Pictures:** background 0x2021 with palette 0x2022; gears 0x2023 (small, 6 frames) and
+  0x2024 (large, 8); crank 0x2026 (24 frames, 0x2025 while turning); buttons 0x2027; count
+  digits 0x2028; bar pieces 0x2029. The positions come from `3b2f:024f`.
+- **Picking up and putting down (`3b2f:0a22`, `0b18`, `0c2b`):** a gear goes on the axle
+  under it. It is refused if it is too close to the crank or another gear (squared point
+  distances at DS:0x36e2). If it meshes with a gear (offsets at DS:0x36ea) and their teeth
+  would collide, it is turned one frame.
+- **Cranking (`3b2f:19bf`, `185c`):** each step of the crank spreads through the handler
+  table at DS:0x3902. Meshing gears turn opposite ways, gears move racks they touch, racks
+  turn gears, bars push the bars in front of them, and a bar end presses or releases a
+  button. A step that pushes a part two ways at once is undone.
+- **Solving:** when the crank is let go, the puzzle is solved if every button is pressed
+  (`3b2f:0000`). Otherwise everything springs back (`3b2f:1e46`).
+- **Screen:** HINT shows T 0x202b + n, and the instruction line is T 0x202a.
+
+Differences from the original:
+- The original moves the mouse pointer onto the crank handle after each step. The engine
+  can't move the pointer, so the crank turns toward the pointer's angle, one frame per
+  game frame.
+- A held gear is drawn centred under the pointer; the original keeps the pointer at the
+  picture's corner. Where the gear lands relative to the picture is the same.
+- There are no sounds yet, and drawing is not clipped to the board.
+
+Tests:
+- Puzzle 1 is solved by putting the large gear on its axle, and not without it.
+- A search over gear placements solves 28 of the 31 puzzles.
+- Puzzle 22, an open field, is solved by a chain of small gears.
+- Puzzles 25 and 26 (four racks on an open field) are too large for the search.
+
 ### Puzzle doors
 
 Doors have no puzzle of their own. The puzzle scene (`38e2:0000`, main scene 9) picks
@@ -287,9 +328,8 @@ When a puzzle is solved, `12e0:0a24` opens both ends:
 With Enter on the solved message (DS:0xb144) the player comes out of the other end. An
 open door always leads to its other end.
 
-The engine follows all of this (`puzzles.rs`, `Warehouse::solve_door`). Since only the
-energy puzzle is playable, the picker draws again when it lands on another type, so every
-door gives an energy puzzle for now. Solved flags last for the session; the original keeps
+The engine follows all of this (`puzzles.rs`, `Warehouse::solve_door`). Only the energy and
+gear puzzles are playable, so the picker draws again when it lands on another type. Solved flags last for the session; the original keeps
 them with the player.
 
 ## Animation
