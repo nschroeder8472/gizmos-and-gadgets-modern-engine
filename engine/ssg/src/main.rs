@@ -250,7 +250,7 @@ async fn main() {
             wh.draw(&mut assets, &scr);
             let who = player.as_deref().map(|p| format!("{p}  ")).unwrap_or_default();
             let at = wh.player.as_ref().map(|p| format!(" x {} y {} state {}", p.x, p.y, p.state)).unwrap_or_default();
-            let hud = format!("{who}building {} level {} room {}/{}{at}  {mode}   arrows walk, Shift run, Space jump, Ctrl throw, Up door, PgUp/PgDn room, Home/End level, V viewer, Esc quit", wh.level / 5 + 1, wh.level % 5 + 1, wh.room, wh.room_count());
+            let hud = format!("{who}building {} level {} room {}/{}  {}{at}  {mode}   arrows walk, Shift run, Space jump, Ctrl throw, Down pick up, Up door, PgUp/PgDn room, Home/End level, V viewer, Esc quit", wh.level / 5 + 1, wh.level % 5 + 1, wh.room, wh.room_count(), wh.status());
             draw_rectangle(0.0, 0.0, screen_width(), 26.0, Color::new(0.0, 0.0, 0.0, 0.6));
             draw_text(&hud, 8.0, 19.0, 22.0, WHITE);
             if let Some((msg, _)) = &wh.message {

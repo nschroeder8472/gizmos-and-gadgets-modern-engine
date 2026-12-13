@@ -57,6 +57,8 @@ pub mod st {
     pub const DOOR_R: usize = 43;
     pub const FROM_DOOR_L: usize = 44;
     pub const FROM_DOOR_R: usize = 45;
+    pub const PICK_UP_L: usize = 46;
+    pub const PICK_UP_R: usize = 47;
     pub const HIT_L: usize = 48;
     pub const HIT_R: usize = 49;
     pub const PIPE_UP: usize = 52;
@@ -90,6 +92,10 @@ pub enum Event {
     Throw { state: usize, dx: i32 },
     /// The banana is done (landed or caught).
     BananaGone,
+    /// Take the package being picked up (PICK_UP).
+    PickUp,
+    /// Drop the part being carried (DROP_PART, chimps).
+    DropPart,
 }
 
 pub struct Player {
@@ -350,6 +356,14 @@ impl Player {
                     }
                     cmd::BANANA_LANDED | cmd::BANANA_EATEN => {
                         self.events.push(Event::BananaGone);
+                        self.pc += 1;
+                    }
+                    cmd::PICK_UP => {
+                        self.events.push(Event::PickUp);
+                        self.pc += 1;
+                    }
+                    cmd::DROP_PART => {
+                        self.events.push(Event::DropPart);
                         self.pc += 1;
                     }
                     cmd::SET_COLLISION => {

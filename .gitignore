@@ -21,3 +21,4 @@ re/ssg_flat.exe
 re/*.c
 re/*_log.txt
 re/overlay_map.json
+deleted/

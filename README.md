@@ -144,8 +144,30 @@ Chimps walk, turn at walls, go through side doors and fall through holes into ot
 only chimps in the shown room move. Their random choices (stop, jump, turn) use guessed
 rates: the original's per-state probability tables (Win32 `chimp_rand_behavior_table`)
 are not decoded yet. A chimp touching the player knocks it over (states 48/49), after
-which chimps leave the player alone for six seconds. A banana hitting a chimp makes it sit
-and eat (states 30/31). Not yet: chimps stealing and dropping parts, banana supply.
+which chimps leave the player alone for 0x96 frames. A banana hitting a chimp makes it sit
+and eat (states 30/31).
+
+## Parts
+
+Per area, `I` record 0x350 + area lists the packages: word 0 is the total, word n the count
+in room n (room 0, the tube station, has none). `D` record 0x2f5 + area holds the part
+definitions: word 1 is the count, and 142-byte entries sit at the end of the record (word
+0x36 holds flags; 0x4000 marks a recycled part). As in DOS `153f:01b6`, the package ids
+are a shuffle of 0..total, and ids past the definition count become banana packages.
+
+`1622:0a76` places a package on a shuffled grid spot that does not touch another package,
+a static object of kind > 3, or an animated object. Large rooms use 3 rows x 7 columns
+(x 15 + 40c, y 46 + 52r, sprite 0x332, 20x13). Small rooms use 6 x 15 (x 10 + 20c,
+y 26 + 26r, sprite 0x343, 10x7). The sprite + 1 is the recycled look, and the package sits
+at the middle of its column. `1622:0df0` puts a package down at a given x and floor.
+
+Down next to a package picks it up (player states 46/47; the PICK_UP command takes it). A
+banana package gives 5 bananas; the player starts with 10, and throwing needs one. When
+all are used up, the original banana packages are placed again in random rooms. A walking
+chimp crossing a package picks it up (states 28/29). Bananas are moved to another room; a
+part is carried, one at most. A chimp that knocks the player over takes one of the
+player's parts at random. A chimp eating a banana drops its part (DROP_PART in states
+30/31). Part names, the parts list, and the puzzle rewards are not done yet.
 
 ## Animation
 - **Timing**: the PIT is set to 1193182 / 8192 = 145.65 Hz. A game frame is 4 ticks (about 36.4 fps). Seconds are converted with `* 146`.

@@ -154,6 +154,65 @@ pub struct Warehouse {
     /// Game frames left in which chimps cannot knock the player over.
     safe_frames: u32,
     rng: Rng,
+    /// Packages lying in each room.
+    packages: Vec<Vec<Package>>,
+    /// Parts the player carries (part definition indices).
+    pub parts: Vec<u16>,
+    pub bananas_left: u32,
+    /// Flags of the area's part definitions (0x4000: recycled).
+    part_flags: Vec<u16>,
+    /// Banana packages put down at the start, put down again when all are used up.
+    banana_packages: usize,
+    /// Package the player is picking up.
+    picking: Option<(i32, i32)>,
+}
+
+/// A package lying in a room: a vehicle part, or bananas.
+#[derive(Clone, Copy, Debug)]
+struct Package {
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    floor: i32,
+    part: u16,
+}
+
+/// Part id of a banana package.
+const BANANAS: u16 = 1000;
+const BANANAS_PER_PACKAGE: u32 = 5;
+const START_BANANAS: u32 = 10;
+/// Part definitions per area: D records 0x2f5 + area (word 1 = count, 142-byte entries at
+/// the end). Packages per room: I records 0x350 + area (word 0 = total, word n = room n).
+const PART_DEFS: u16 = 0x2f5;
+const PART_COUNTS: u16 = 0x350;
+const PART_DEF_SIZE: usize = 0x8e;
+
+/// Package grid of a room kind (DOS `1622:0a76`): rows, first x, columns, first y, row
+/// height, sprite, package width, column width, height.
+struct Grid {
+    rows: i32,
+    x0: i32,
+    cols: i32,
+    y0: i32,
+    row_h: i32,
+    sprite: u16,
+    w: i32,
+    col_w: i32,
+    h: i32,
+}
+
+impl ViewKind {
+    fn grid(self) -> Grid {
+        match self {
+            ViewKind::Large => Grid { rows: 3, x0: 15, cols: 7, y0: 46, row_h: 52, sprite: 0x332, w: 20, col_w: 40, h: 13 },
+            ViewKind::Small => Grid { rows: 6, x0: 10, cols: 15, y0: 26, row_h: 26, sprite: 0x343, w: 10, col_w: 20, h: 7 },
+        }
+    }
+}
+
+fn rects_overlap(a: (i32, i32, i32, i32), b: (i32, i32, i32, i32)) -> bool {
+    a.0 < b.0 + b.2 && b.0 < a.0 + a.2 && a.1 < b.1 + b.3 && b.1 < a.1 + a.3
 }
 
 impl Warehouse {
@@ -192,6 +251,12 @@ impl Warehouse {
             bananas: Vec::new(),
             safe_frames: 0,
             rng: Rng::new(seed),
+            packages: Vec::new(),
+            parts: Vec::new(),
+            bananas_left: START_BANANAS,
+            part_flags: Vec::new(),
+            banana_packages: 0,
+            picking: None,
             level,
             room,
             area: None,
@@ -220,6 +285,114 @@ impl Warehouse {
         self.room = self.room.min(n.saturating_sub(1));
         self.room_changed(assets);
         self.place_chimps(assets);
+        self.place_packages_at_start(assets);
+    }
+
+    /// Puts the area's packages down as the original does at the start of a level: the
+    /// package ids are a shuffle of 0..total, ids past the part definitions are bananas.
+    fn place_packages_at_start(&mut self, assets: &mut Assets) {
+        let n = self.room_count();
+        self.packages = vec![Vec::new(); n];
+        let area = self.level as u16;
+        self.part_flags = assets
+            .res
+            .get(ResourceId(PART_DEFS + area))
+            .ok()
+            .and_then(|r| {
+                let d = &r.data;
+                let count = u16::from_le_bytes([*d.get(2)?, *d.get(3)?]) as usize;
+                let base = d.len().checked_sub(count * PART_DEF_SIZE)?;
+                (0..count)
+                    .map(|i| {
+                        let o = base + i * PART_DEF_SIZE + 0x36;
+                        Some(u16::from_le_bytes([*d.get(o)?, *d.get(o + 1)?]))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let counts: Vec<u16> = assets
+            .res
+            .get(ResourceId(PART_COUNTS + area))
+            .map(|r| r.data.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect())
+            .unwrap_or_default();
+        let total = counts.first().copied().unwrap_or(0) as usize;
+        let mut ids: Vec<u16> = (0..total as u16).collect();
+        self.shuffle(&mut ids);
+        for id in ids.iter_mut() {
+            if *id as usize >= self.part_flags.len() {
+                *id = BANANAS;
+            }
+        }
+        self.banana_packages = ids.iter().filter(|&&i| i == BANANAS).count();
+        let mut next = ids.into_iter();
+        for room in 1..n {
+            for _ in 0..counts.get(room).copied().unwrap_or(0) {
+                if let Some(id) = next.next() {
+                    self.place_package(room, id);
+                }
+            }
+        }
+    }
+
+    fn shuffle<T>(&mut self, v: &mut [T]) {
+        for i in (1..v.len()).rev() {
+            let j = (self.rng.next() as usize) % (i + 1);
+            v.swap(i, j);
+        }
+    }
+
+    /// Puts a package on a free grid spot of a room: not on another package, a gap, a door
+    /// or a vent (the original's checks). Returns false when no spot is free.
+    fn place_package(&mut self, room: usize, part: u16) -> bool {
+        let Some(r) = self.area.as_ref().and_then(|a| a.rooms.get(room)).cloned() else { return false };
+        let g = ViewKind::of(&r).grid();
+        let mut spots: Vec<i32> = (0..g.rows * g.cols).collect();
+        self.shuffle(&mut spots);
+        for spot in spots {
+            let (row, col) = (spot / g.cols, spot % g.cols);
+            let test = (g.x0 + col * g.col_w, g.y0 + row * g.row_h, g.col_w, g.h);
+            let blocked = self.packages[room].iter().any(|p| rects_overlap(test, (p.x, p.y, p.w, p.h)))
+                || r.statics.iter().any(|s| s.kind > 3 && rects_overlap(test, (s.gfx.x as i32, s.gfx.y as i32, s.gfx.w as i32, s.gfx.h as i32)))
+                || r.animated.iter().any(|a| rects_overlap(test, (a.gfx.x as i32, a.gfx.y as i32, a.gfx.w as i32, a.gfx.h as i32)));
+            if !blocked {
+                let x = test.0 + g.col_w / 2;
+                self.packages[room].push(Package { x, y: test.1, w: g.w, h: g.h, floor: row, part });
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Puts a package where an entity dropped it (DOS `1622:0df0`).
+    fn drop_package(&mut self, room: usize, center_x: i32, floor: i32, part: u16) {
+        let Some(kind) = self.room_kind(room) else { return };
+        let g = kind.grid();
+        let x = (center_x - g.w / 2).clamp(4, 316 - g.w);
+        self.packages[room].push(Package { x, y: g.y0 + floor * g.row_h, w: g.w, h: g.h, floor, part });
+    }
+
+    /// Moves a package to a random other room that starts with packages.
+    fn place_elsewhere(&mut self, part: u16) {
+        let n = self.room_count();
+        let rooms: Vec<usize> = (1..n).filter(|&r| r != self.room).collect();
+        if rooms.is_empty() {
+            return;
+        }
+        for _ in 0..32 {
+            let room = rooms[self.rng.next() as usize % rooms.len()];
+            if self.room_kind(room).is_some() && self.place_package(room, part) {
+                return;
+            }
+        }
+    }
+
+    pub fn status(&self) -> String {
+        format!("bananas {}  parts {}/{}", self.bananas_left, self.parts.len(), self.part_flags.len())
+    }
+
+    fn part_name(&self, part: u16) -> String {
+        let recycled = self.part_flags.get(part as usize).is_some_and(|f| f & 0x4000 != 0);
+        format!("part {}{}", part + 1, if recycled { " (recycled)" } else { "" })
     }
 
     fn room_changed(&mut self, assets: &mut Assets) {
@@ -308,7 +481,7 @@ impl Warehouse {
             let mut e = Player::new(view.script.clone(), x, kind.floor_y(floor), state);
             e.floor = floor;
             e.y_set = false;
-            self.chimps.push(Chimp { e, room, idle: 0, pending: None });
+            self.chimps.push(Chimp { e, room, idle: 0, pending: None, held: None, target: None });
         }
     }
 
@@ -442,6 +615,15 @@ impl Warehouse {
                 self.pending = Some(Pending::Pipe);
             }
         }
+        if p.is_standing() && input.down {
+            let cx = p.center_x();
+            if let Some(pk) = self.packages[self.room].iter().find(|k| k.floor == floor && cx >= k.x - 3 && cx <= k.x + k.w + 3) {
+                self.picking = Some((pk.x, pk.floor));
+                p.set(if p.facing_left() { st::PICK_UP_L } else { st::PICK_UP_R });
+            }
+        }
+        let mut input = input;
+        input.throw &= self.bananas_left > 0;
         p.control(input);
 
         // A jump started from the right spot lands on a trampoline (room jump tables).
@@ -537,6 +719,12 @@ impl Warehouse {
                     }
                 }
                 Event::Throw { state, dx } => {
+                    self.bananas_left = self.bananas_left.saturating_sub(1);
+                    if self.bananas_left == 0 && !self.packages.iter().flatten().any(|k| k.part == BANANAS) {
+                        for _ in 0..self.banana_packages {
+                            self.place_elsewhere(BANANAS);
+                        }
+                    }
                     if let Some(v) = Self::entity_view(&self.banana_views, kind) {
                         let mut b = Player::new(v.script.clone(), p.x + dx, p.y, state);
                         b.floor = p.floor;
@@ -544,7 +732,23 @@ impl Warehouse {
                         self.bananas.push(Banana { e: b });
                     }
                 }
-                Event::BananaGone => {}
+                Event::PickUp => {
+                    if let Some((x, f)) = self.picking.take() {
+                        let list = &mut self.packages[self.room];
+                        if let Some(i) = list.iter().position(|k| k.x == x && k.floor == f) {
+                            let k = list.remove(i);
+                            let text = if k.part == BANANAS {
+                                self.bananas_left += BANANAS_PER_PACKAGE;
+                                format!("{BANANAS_PER_PACKAGE} bananas!")
+                            } else {
+                                self.parts.push(k.part);
+                                format!("You found {}.", self.part_name(k.part))
+                            };
+                            self.message = Some((text, 3 * 36));
+                        }
+                    }
+                }
+                Event::BananaGone | Event::DropPart => {}
                 Event::Transition => {
                     let left = p.facing_left();
                     match self.pending.take() {
@@ -599,6 +803,14 @@ impl Warehouse {
             return;
         }
         let Some(kind) = self.view().map(|v| v.kind) else { return };
+        let base = kind.grid().sprite;
+        for k in self.packages.get(self.room).cloned().unwrap_or_default() {
+            let recycled = k.part != BANANAS && self.part_flags.get(k.part as usize).is_some_and(|f| f & 0x4000 != 0);
+            let id = ResourceId(base + recycled as u16);
+            if let Some(s) = assets.sprite(PicRef { id, sub: None }, &pal) {
+                scr.draw(&s, vec2(k.x as f32, k.y as f32));
+            }
+        }
         let chimp_frames = Self::entity_view(&self.chimp_views, kind).map(|v| v.frames);
         let banana_frames = Self::entity_view(&self.banana_views, kind).map(|v| v.frames);
         let others = self
@@ -664,7 +876,36 @@ impl Warehouse {
                 c.e.y = kind.floor_y(c.e.floor);
             }
             chimp_collide(c, room, kind, before);
+            if chimp::walking(c.e.state) {
+                let cx = c.e.center_x();
+                if let Some(k) = self.packages[here].iter().find(|k| {
+                    k.floor == c.e.floor && (k.part == BANANAS || c.held.is_none()) && crossed(before, cx, k.x as i16, k.w as i16)
+                }) {
+                    c.target = Some((k.x, k.floor));
+                    c.e.set(if c.e.facing_left() { chimp::PICK_UP_L } else { chimp::PICK_UP_R });
+                }
+            }
             for event in std::mem::take(&mut c.e.events) {
+                if event == Event::PickUp {
+                    if let Some((x, f)) = c.target.take() {
+                        if let Some(i) = self.packages[here].iter().position(|k| k.x == x && k.floor == f) {
+                            let k = self.packages[here].remove(i);
+                            if std::env::var_os("SSG_TRACE_STATES").is_some() {
+                                eprintln!("chimp picked up package {} at x {} floor {}", k.part, k.x, k.floor);
+                            }
+                            if k.part == BANANAS {
+                                self.place_elsewhere(BANANAS);
+                            } else if let Some(old) = c.held.replace(k.part) {
+                                self.place_elsewhere(old);
+                            }
+                        }
+                    }
+                }
+                if event == Event::DropPart {
+                    if let Some(part) = c.held.take() {
+                        self.drop_package(here, c.e.center_x(), c.e.floor, part);
+                    }
+                }
                 if event == Event::Transition {
                     let left = c.e.facing_left() || c.e.state == chimp::DOOR_L;
                     match c.pending.take() {
@@ -685,6 +926,14 @@ impl Warehouse {
                 if c.e.floor == p.floor && overlap(&c.e, p, 6) {
                     p.set(if p.facing_left() { st::HIT_L } else { st::HIT_R });
                     self.safe_frames = SAFE_AFTER_HIT;
+                    // The chimp grabs one of the player's parts at random.
+                    if !self.parts.is_empty() {
+                        let part = self.parts.remove(self.rng.next() as usize % self.parts.len());
+                        if let Some(old) = c.held.replace(part) {
+                            self.place_elsewhere(old);
+                        }
+                        self.message = Some((format!("A chimp took {}!", self.part_name(part)), 3 * 36));
+                    }
                 }
             }
         }
@@ -736,6 +985,8 @@ mod chimp {
     pub const FROM_DOOR_R: usize = 25;
     pub const FALL_L: usize = 26;
     pub const FALL_R: usize = 27;
+    pub const PICK_UP_L: usize = 28;
+    pub const PICK_UP_R: usize = 29;
     pub const EAT_L: usize = 30;
     pub const EAT_R: usize = 31;
     pub const FALL_OUT_L: usize = 32;
@@ -753,12 +1004,16 @@ mod chimp {
     }
 }
 
-/// Game frames after a hit in which chimps leave the player alone.
-const SAFE_AFTER_HIT: u32 = 6 * 36;
+/// The original's 0x96 frames of safety after a hit.
+const SAFE_AFTER_HIT: u32 = 0x96;
 
 struct Chimp {
     e: Player,
     room: usize,
+    /// Part the chimp carries (dropped when it eats a banana).
+    held: Option<u16>,
+    /// Package it is picking up.
+    target: Option<(i32, i32)>,
     /// Game frames left standing still.
     idle: u32,
     pending: Option<Pending>,
