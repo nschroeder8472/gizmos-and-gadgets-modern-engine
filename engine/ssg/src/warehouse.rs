@@ -381,7 +381,7 @@ impl Warehouse {
             .and_then(|r| Area::parse(&r.data).ok())
             .map(Rc::new);
         let n = self.room_count();
-        self.room = self.room.min(n.saturating_sub(1));
+        self.room = self.usable_room(self.room.min(n.saturating_sub(1)));
         self.room_changed(assets);
         self.place_chimps(assets);
         self.place_packages_at_start(assets);
@@ -624,6 +624,36 @@ impl Warehouse {
         self.using = None;
     }
 
+    /// Some maps keep empty room slots that no door leads to (rooms 2 and 3 of a
+    /// building's first level, room 3 of its second).
+    pub fn room_in_use(&self, room: usize) -> bool {
+        self.area.as_ref().and_then(|a| a.rooms.get(room)).is_some_and(|r| !r.statics.is_empty() || !r.animated.is_empty())
+    }
+
+    /// The next room in use from `from` in direction `dir` (+1 or -1), or `from` if none.
+    pub fn step_room(&self, from: usize, dir: isize) -> usize {
+        let mut r = from as isize + dir;
+        while r >= 0 && (r as usize) < self.room_count() {
+            if self.room_in_use(r as usize) {
+                return r as usize;
+            }
+            r += dir;
+        }
+        from
+    }
+
+    /// `room`, or the nearest room in use after it (else before it).
+    fn usable_room(&self, room: usize) -> usize {
+        if self.room_in_use(room) || self.room_count() == 0 {
+            return room;
+        }
+        let up = self.step_room(room, 1);
+        if up != room {
+            return up;
+        }
+        self.step_room(room, -1)
+    }
+
     pub fn room_count(&self) -> usize {
         self.area.as_ref().map(|a| a.rooms.len()).unwrap_or(0)
     }
@@ -724,7 +754,7 @@ impl Warehouse {
             fresh.player_name = std::mem::take(&mut self.player_name);
             *self = fresh;
         } else {
-            self.room = self.room.min(self.room_count().saturating_sub(1));
+            self.room = self.usable_room(self.room.min(self.room_count().saturating_sub(1)));
             self.room_changed(assets);
         }
         self.player = None;

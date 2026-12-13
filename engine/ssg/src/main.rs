@@ -323,10 +323,10 @@ async fn main() {
             }
             let (mut level, mut room) = (wh.level, wh.room);
             if is_key_pressed(KeyCode::PageDown) {
-                room += 1;
+                room = wh.step_room(room, 1);
             }
             if is_key_pressed(KeyCode::PageUp) {
-                room = room.saturating_sub(1);
+                room = wh.step_room(room, -1);
             }
             if is_key_pressed(KeyCode::End) {
                 level = (level + 1).min(warehouse::AREA_COUNT - 1);
@@ -384,8 +384,8 @@ async fn main() {
                 frame += 1;
                 if frame % 3 == 0 {
                     get_screen_data().export_png(&format!("{prefix}_A{:02}_R{:02}.png", wh.level, wh.room));
-                    if wh.room + 1 < wh.room_count() {
-                        let (l, r) = (wh.level, wh.room + 1);
+                    if wh.step_room(wh.room, 1) != wh.room {
+                        let (l, r) = (wh.level, wh.step_room(wh.room, 1));
                         wh.set(&mut assets, l, r);
                     } else if wh.level + 1 < warehouse::AREA_COUNT {
                         let l = wh.level + 1;

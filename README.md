@@ -125,6 +125,8 @@ a listed range becomes the matching jump-onto-trampoline state (12 to 15, 13 to 
 19, 17 to 18). The second argument of MOVE_DY changes the floor index, so a fall counts
 as the lower floor before the pixels move. The green pipe leads to the tube station
 (room 0); a new game starts with the player coming down it.
+Some maps keep empty room slots that no door leads to: rooms 2 and 3 of each building's
+first level, room 3 of its second. The engine's room keys and capture start rooms skip them.
 
 Which state each key starts is not decoded from the executable yet; it follows the state
 list in the Win32 notes. Keys: arrows walk, Shift or Ctrl runs, Space jumps, Down crouches,
