@@ -53,9 +53,11 @@ the working directory for imports.
 | Fonts (`F`, `fnt\x1a`) | Done: fonts 0009 and 000a (1-bit glyphs). The other `F` records in archive 2 are not fonts |
 | `R` | Race track paths: 6-byte records (x, y, flag) |
 | Animations (`A`, some `S`) and placements (`I`) | Done: 25 animation definitions, script tables in the exe, `I` placement lists. See format notes |
-| `W`, structured `D`, `L M` group sub-records, big `A` 0347-034f | Not yet decoded. `W` 11d6+n is loaded per building |
+| Warehouse maps (big `A` 0347-034f) | Done: 9 maps (8/12/16 rooms) parse exactly; static and animated objects, obstacles and jump tables. Format from ArcaneNibble's Win32 `area.py`, DOS entry sizes differ (animated objects are 72 bytes) |
+| `W` | `W` 11d6-11dd are screen-wipe transitions (one picked at random); `W` 0264-0268 are race-track layouts |
+| Structured `D`, `L M` group sub-records | Not yet decoded |
 | AI upscale | SeedVR2 7B fp8 through ComfyUI is the chosen model. It turns dithered gradients into smooth tones, keeps text legible and takes about 1 s per screen on the RTX 5090. Images under 16 px fall back to 4x_NMKD-Siax. GAN models (Siax, Remacri, Real-ESRGAN) amplify dithering into texture |
-| Engine | Milestone 2: plays the opening sequence from the original animation scripts with original timing and palette fades, then a scene viewer. Loads the original data files, swaps in the HD pack (H toggles), maps the mouse to 320x200 coordinates. Build with `cd engine && cargo run --release -- [game_dir] [hd_dir]`. Milestone 3: full intro with story text, and the sign-in screen (player list, typing, buttons, `players.dat` in the original format, saved per user). Not yet: sound, warehouse |
+| Engine | Milestone 2: plays the opening sequence from the original animation scripts with original timing and palette fades, then a scene viewer. Loads the original data files, swaps in the HD pack (H toggles), maps the mouse to 320x200 coordinates. Build with `cd engine && cargo run --release -- [game_dir] [hd_dir]`. Milestone 3: full intro with story text, and the sign-in screen (player list, typing, buttons, `players.dat` in the original format, saved per user). Milestone 4 (in progress): warehouse rooms render from the area maps (arrow keys browse rooms and levels). Not yet: player, collisions, doors, chimps, sound |
 
 ## Format notes (Gizmos & Gadgets, DOS)
 
@@ -122,6 +124,11 @@ the working directory for imports.
 - **gizmo004.dat** is a bare picture: u16 w, u16 h, then raw pixels (280x163).
 
 ## Prior art
+
+The Win32 build has been studied in depth; its formats mostly match the DOS files once
+pointer and entry sizes are adjusted. Copies are cloned into `tools/prior/` (not committed).
+- widgets_and_doodads (ArcaneNibble, ISC): tools and notes for the Win32 v1.12 data, including warehouse maps (`area.py`), entity scripts, parts and races.
+  - https://github.com/ArcaneNibble/widgets_and_doodads
 
 - reverssg / ssgdecomp: reverse engineering and decompilation of the Win32 build (`ssgwin32.exe`).
   - https://codeberg.org/shuppy/reverssg

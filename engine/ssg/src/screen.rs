@@ -38,8 +38,13 @@ impl Screen {
     }
 
     pub fn draw_tinted(&self, s: &Sprite, at: Vec2, tint: Color) {
+        self.draw_ex(s, at, tint, false);
+    }
+
+    /// Draws a sprite, optionally mirrored left-to-right.
+    pub fn draw_ex(&self, s: &Sprite, at: Vec2, tint: Color, flip_x: bool) {
         let dest = s.logical * self.scale;
         draw_texture_ex(&s.texture, self.to_window(at).x, self.to_window(at).y, tint,
-            DrawTextureParams { dest_size: Some(dest), ..Default::default() });
+            DrawTextureParams { dest_size: Some(dest), flip_x, ..Default::default() });
     }
 }

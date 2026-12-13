@@ -1,0 +1,155 @@
+//! Warehouse maps ("AREA"): the large `A` records 0347-034f, one per building level
+//! (table at DS:0x9e8, loader `1622:0085`).
+//!
+//! Layout, after ArcaneNibble's `widgets_and_doodads/area.py` (Win32 build), with the DOS
+//! entry sizes:
+//!
+//! ```text
+//! u16 room_count
+//! per room:
+//!   0x120-byte header (words): 0 flags (bit 0 = obverse/front view),
+//!     1..=4 static object counts (4 layers), 5..=8 animated object counts (4 layers),
+//!     9..=14 obstacle counts (6 floor levels), 0x1b..=0x20 left jumps, 0x2d..=0x32 right jumps,
+//!     0x58..=0x5d collision counts per level, 0x5e..=0x63 their start indices,
+//!     0x64.. 50 collision entries
+//!   static objects, layers 3, 2, 1, 0: 16 words each
+//!   animated objects, layers 0..=3: 36 words each
+//!   obstacles, left jumps, right jumps: 5 words each, grouped by level
+//! ```
+
+use crate::{u16le, Error, ResourceId};
+
+fn w(d: &[u8], o: usize) -> Result<i16, Error> {
+    u16le(d, o).map(|v| v as i16)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rect16 {
+    pub x: i16,
+    pub y: i16,
+    pub w: i16,
+    pub h: i16,
+}
+
+/// A static room object: a picture, plus optional collision box and behaviour.
+#[derive(Clone, Debug)]
+pub struct StaticObject {
+    pub layer: u8,
+    /// Bit 1: drawn mirrored.
+    pub flags: u16,
+    pub gfx: Rect16,
+    /// Picture: a top-level image or a group (first frame).
+    pub sprite: ResourceId,
+    pub kind: i16,
+    /// Room reached through this object (doors), or other per-kind value.
+    pub target: i16,
+    pub coll_flags: u16,
+    pub coll: Rect16,
+}
+
+/// An animated room object (fans, conveyor parts...). Most fields are not decoded yet.
+#[derive(Clone, Debug)]
+pub struct AnimatedObject {
+    pub layer: u8,
+    pub flags: u16,
+    pub gfx: Rect16,
+    pub sprite: ResourceId,
+    pub raw: Vec<i16>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct LevelRecord {
+    pub level: u8,
+    pub a: i16,
+    pub b: i16,
+    pub c: i16,
+    pub d: i16,
+    pub e: i16,
+}
+
+#[derive(Clone, Debug)]
+pub struct Room {
+    pub flags: u16,
+    pub statics: Vec<StaticObject>,
+    pub animated: Vec<AnimatedObject>,
+    pub obstacles: Vec<LevelRecord>,
+    pub left_jumps: Vec<LevelRecord>,
+    pub right_jumps: Vec<LevelRecord>,
+}
+
+impl Room {
+    pub fn is_obverse(&self) -> bool {
+        self.flags & 1 != 0
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Area {
+    pub rooms: Vec<Room>,
+}
+
+fn rect(d: &[u8], o: usize) -> Result<Rect16, Error> {
+    Ok(Rect16 { x: w(d, o)?, y: w(d, o + 2)?, w: w(d, o + 4)?, h: w(d, o + 6)? })
+}
+
+impl Area {
+    pub fn parse(d: &[u8]) -> Result<Self, Error> {
+        let n = u16le(d, 0)? as usize;
+        if n == 0 || n > 16 {
+            return Err(Error::Corrupt("area: bad room count"));
+        }
+        let mut o = 2;
+        let mut rooms = Vec::with_capacity(n);
+        for _ in 0..n {
+            let h = o;
+            let hw = |i: usize| w(d, h + i * 2);
+            let flags = hw(0)? as u16;
+            o += 0x120;
+            let mut statics = Vec::new();
+            for layer in (0..4u8).rev() {
+                for _ in 0..hw(1 + layer as usize)? {
+                    statics.push(StaticObject {
+                        layer,
+                        flags: w(d, o)? as u16,
+                        gfx: rect(d, o + 2)?,
+                        sprite: ResourceId(u16le(d, o + 14)?),
+                        kind: w(d, o + 16)?,
+                        target: w(d, o + 18)?,
+                        coll_flags: w(d, o + 22)? as u16,
+                        coll: rect(d, o + 24)?,
+                    });
+                    o += 32;
+                }
+            }
+            let mut animated = Vec::new();
+            for layer in 0..4u8 {
+                for _ in 0..hw(5 + layer as usize)? {
+                    let raw = (0..36).map(|i| w(d, o + i * 2)).collect::<Result<Vec<_>, _>>()?;
+                    animated.push(AnimatedObject {
+                        layer,
+                        flags: raw[0] as u16,
+                        gfx: Rect16 { x: raw[1], y: raw[2], w: raw[3], h: raw[4] },
+                        sprite: ResourceId(raw[7] as u16),
+                        raw,
+                    });
+                    o += 72;
+                }
+            }
+            let mut lists: [Vec<LevelRecord>; 3] = Default::default();
+            for (list, base) in lists.iter_mut().zip([9usize, 0x1b, 0x2d]) {
+                for level in 0..6u8 {
+                    for _ in 0..hw(base + level as usize)? {
+                        list.push(LevelRecord { level, a: w(d, o)?, b: w(d, o + 2)?, c: w(d, o + 4)?, d: w(d, o + 6)?, e: w(d, o + 8)? });
+                        o += 10;
+                    }
+                }
+            }
+            let [obstacles, left_jumps, right_jumps] = lists;
+            rooms.push(Room { flags, statics, animated, obstacles, left_jumps, right_jumps });
+        }
+        if o != d.len() {
+            return Err(Error::Corrupt("area: size mismatch"));
+        }
+        Ok(Area { rooms })
+    }
+}

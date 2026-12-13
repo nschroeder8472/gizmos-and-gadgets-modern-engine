@@ -81,3 +81,17 @@ fn fonts_parse() {
         assert!(f.glyph(b'A').is_some(), "font {id:04x} has letters");
     }
 }
+
+#[test]
+fn warehouse_maps_parse() {
+    let game = root().join("super-solvers-gizmos-gadgets");
+    if !game.exists() {
+        eprintln!("game files missing; skipped");
+        return;
+    }
+    let set = ResourceSet::open_dir(&game, "gizmo").unwrap();
+    let rooms: Vec<usize> = (0x347u16..=0x34f)
+        .map(|id| tlc::Area::parse(&set.get(tlc::ResourceId(id)).unwrap().data).unwrap().rooms.len())
+        .collect();
+    assert_eq!(rooms, [8, 12, 16, 8, 12, 16, 8, 12, 16]);
+}

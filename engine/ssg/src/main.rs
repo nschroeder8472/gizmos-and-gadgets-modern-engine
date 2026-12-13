@@ -13,6 +13,7 @@
 //! Testing hooks: SSG_SHOT=<prefix> saves every viewer scene and exits;
 //! SSG_SHOT_INTRO=<prefix> saves the intro every half second and exits when it ends;
 //! SSG_SHOT_SIGNIN=<prefix> saves the sign-in screen with a typed name and exits;
+//! SSG_SHOT_ROOMS=<prefix> saves every warehouse room of every level and exits;
 //! SSG_PALETTE_LOG=<file.json> records every (picture, palette) pair drawn, written on exit.
 
 mod anim;
@@ -23,12 +24,14 @@ mod players;
 mod screen;
 mod signin;
 mod text;
+mod warehouse;
 
 use std::path::PathBuf;
 
 use assets::{Assets, PicRef};
 use intro::Intro;
 use signin::{Outcome, SignIn};
+use warehouse::Warehouse;
 use macroquad::prelude::*;
 use screen::Screen;
 
@@ -112,6 +115,12 @@ async fn main() {
     let mut intro = (shot.is_none() && signin_shot.is_none()).then(|| Intro::new(&mut assets));
     let mut signin: Option<SignIn> = signin_shot.is_some().then(|| SignIn::new(&mut assets));
     let mut player: Option<String> = None;
+    let rooms_shot = std::env::var("SSG_SHOT_ROOMS").ok();
+    let mut warehouse: Option<Warehouse> = None;
+    if rooms_shot.is_some() {
+        intro = None;
+        warehouse = Some(Warehouse::new(&mut assets, 0, 0));
+    }
     let (mut frame, mut shot_clock, mut shot_n) = (0u32, 0.0f32, 0u32);
     let mut scene = 0usize;
     loop {
@@ -172,9 +181,57 @@ async fn main() {
                 Some(Outcome::Start(p)) => {
                     player = Some(p.name);
                     signin = None;
+                    warehouse = Some(Warehouse::new(&mut assets, 0, 1));
                 }
                 Some(Outcome::Quit) => break,
                 None => {}
+            }
+            next_frame().await;
+            continue;
+        }
+
+        if let Some(wh) = warehouse.as_mut() {
+            let (mut level, mut room) = (wh.level, wh.room);
+            if is_key_pressed(KeyCode::Right) {
+                room += 1;
+            }
+            if is_key_pressed(KeyCode::Left) {
+                room = room.saturating_sub(1);
+            }
+            if is_key_pressed(KeyCode::Up) {
+                level = (level + 1).min(warehouse::AREA_IDS.len() - 1);
+            }
+            if is_key_pressed(KeyCode::Down) {
+                level = level.saturating_sub(1);
+            }
+            if (level, room) != (wh.level, wh.room) {
+                wh.set(&mut assets, level, room);
+            }
+            wh.draw(&mut assets, &scr);
+            let who = player.as_deref().map(|p| format!("{p}  ")).unwrap_or_default();
+            let hud = format!("{who}warehouse level {} room {}/{}  {mode}   <-/-> room, up/down level, V viewer, H HD, Esc quit", wh.level + 1, wh.room, wh.room_count());
+            draw_rectangle(0.0, 0.0, screen_width(), 26.0, Color::new(0.0, 0.0, 0.0, 0.6));
+            draw_text(&hud, 8.0, 19.0, 22.0, WHITE);
+            if let Some(prefix) = &rooms_shot {
+                frame += 1;
+                if frame % 3 == 0 {
+                    get_screen_data().export_png(&format!("{prefix}_L{}_R{:02}.png", wh.level + 1, wh.room));
+                    if wh.room + 1 < wh.room_count() {
+                        let (l, r) = (wh.level, wh.room + 1);
+                        wh.set(&mut assets, l, r);
+                    } else if wh.level + 1 < warehouse::AREA_IDS.len() {
+                        let l = wh.level + 1;
+                        wh.set(&mut assets, l, 0);
+                    } else {
+                        break;
+                    }
+                }
+            }
+            if is_key_pressed(KeyCode::Escape) {
+                break;
+            }
+            if is_key_pressed(KeyCode::V) {
+                warehouse = None;
             }
             next_frame().await;
             continue;
