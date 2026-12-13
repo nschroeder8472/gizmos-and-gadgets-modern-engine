@@ -42,6 +42,18 @@ pub mod cmd {
     pub const SET_Y: u16 = 15;
     /// x = object x + a (a = -32768: keep x).
     pub const ALIGN_OBJECT: u16 = 21;
+    /// Removes a banana that landed on the floor.
+    pub const BANANA_LANDED: u16 = 25;
+    /// Throws a banana: banana script state a, at x + b.
+    pub const THROW_BANANA: u16 = 27;
+    /// a = 0 turns the entity's collisions off, 1 on.
+    pub const SET_COLLISION: u16 = 28;
+    pub const HIT_BY_CHIMP: u16 = 29;
+    /// Removes the banana a chimp caught.
+    pub const BANANA_EATEN: u16 = 30;
+    pub const LOOP_BEGIN: u16 = 31;
+    pub const LOOP: u16 = 32;
+    pub const DROP_PART: u16 = 33;
     pub const ALIGN_HOLE_LEFT: u16 = 40;
     pub const ALIGN_HOLE_RIGHT: u16 = 41;
     pub const GOTO_IF_HOLE: u16 = 42;

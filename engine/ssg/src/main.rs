@@ -14,8 +14,8 @@
 //! SSG_SHOT_INTRO=<prefix> saves the intro every half second and exits when it ends;
 //! SSG_SHOT_SIGNIN=<prefix> saves the sign-in screen with a typed name and exits;
 //! SSG_SHOT_WALK=<prefix> plays the key script SSG_WALK (e.g. "R60 r40 J20 L60": R/L walk,
-//! r/l run, J jump, U up, D down, W wait; numbers are game frames) in room SSG_WALK_ROOM
-//! ("level,room", 0-based), optionally standing at SSG_WALK_AT ("floor,x"), saving every 6th frame;
+//! r/l run, J jump, U up, D down, T throw, W wait; numbers are game frames) in room SSG_WALK_ROOM
+//! ("area,room", 0-based; areas are building * 5 + level), optionally standing at SSG_WALK_AT ("floor,x"), saving every 6th frame;
 //! SSG_TRACE_STATES=1 prints every player state change;
 //! SSG_SHOT_ROOMS=<prefix> saves every warehouse room of every level and exits;
 //! SSG_PALETTE_LOG=<file.json> records every (picture, palette) pair drawn, written on exit.
@@ -221,7 +221,7 @@ async fn main() {
                 room = room.saturating_sub(1);
             }
             if is_key_pressed(KeyCode::End) {
-                level = (level + 1).min(warehouse::AREA_IDS.len() - 1);
+                level = (level + 1).min(warehouse::AREA_COUNT - 1);
             }
             if is_key_pressed(KeyCode::Home) {
                 level = level.saturating_sub(1);
@@ -240,8 +240,9 @@ async fn main() {
                     right: is_key_down(KeyCode::Right),
                     up: is_key_down(KeyCode::Up),
                     down: is_key_down(KeyCode::Down),
-                    run: is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift) || is_key_down(KeyCode::LeftControl),
+                    run: is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift),
                     jump: is_key_down(KeyCode::Space),
+                    throw: is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl) || is_key_down(KeyCode::Enter),
                 }
             };
             let dt = if walk_script.is_some() { warehouse_step() } else { get_frame_time().min(0.1) as f64 };
@@ -249,7 +250,7 @@ async fn main() {
             wh.draw(&mut assets, &scr);
             let who = player.as_deref().map(|p| format!("{p}  ")).unwrap_or_default();
             let at = wh.player.as_ref().map(|p| format!(" x {} y {} state {}", p.x, p.y, p.state)).unwrap_or_default();
-            let hud = format!("{who}level {} room {}/{}{at}  {mode}   arrows walk, Shift run, Space jump, Up door, PgUp/PgDn room, Home/End level, V viewer, Esc quit", wh.level + 1, wh.room, wh.room_count());
+            let hud = format!("{who}building {} level {} room {}/{}{at}  {mode}   arrows walk, Shift run, Space jump, Ctrl throw, Up door, PgUp/PgDn room, Home/End level, V viewer, Esc quit", wh.level / 5 + 1, wh.level % 5 + 1, wh.room, wh.room_count());
             draw_rectangle(0.0, 0.0, screen_width(), 26.0, Color::new(0.0, 0.0, 0.0, 0.6));
             draw_text(&hud, 8.0, 19.0, 22.0, WHITE);
             if let Some((msg, _)) = &wh.message {
@@ -269,11 +270,11 @@ async fn main() {
             if let Some(prefix) = &rooms_shot {
                 frame += 1;
                 if frame % 3 == 0 {
-                    get_screen_data().export_png(&format!("{prefix}_L{}_R{:02}.png", wh.level + 1, wh.room));
+                    get_screen_data().export_png(&format!("{prefix}_A{:02}_R{:02}.png", wh.level, wh.room));
                     if wh.room + 1 < wh.room_count() {
                         let (l, r) = (wh.level, wh.room + 1);
                         wh.set(&mut assets, l, r);
-                    } else if wh.level + 1 < warehouse::AREA_IDS.len() {
+                    } else if wh.level + 1 < warehouse::AREA_COUNT {
                         let l = wh.level + 1;
                         wh.set(&mut assets, l, 0);
                     } else {
@@ -374,6 +375,7 @@ fn script_input(script: &str, frame: u32) -> player::Input {
                 'J' => i.jump = true,
                 'U' => i.up = true,
                 'D' => i.down = true,
+                'T' => i.throw = true,
                 _ => {}
             }
             return i;

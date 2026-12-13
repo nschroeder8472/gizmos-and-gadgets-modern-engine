@@ -1,5 +1,5 @@
-//! The warehouse player: runs an entity script (tlc::Eseq) and picks script states from
-//! the keys.
+//! Warehouse entities: `Player` runs an entity script (tlc::Eseq) for the player, the
+//! chimps and the bananas; for the player it also picks script states from the keys.
 //!
 //! The scripts come from the game data. The choice of state for each key (below, in
 //! `Player::control`) is not decoded from the executable yet: it follows the Win32 state
@@ -33,6 +33,10 @@ pub mod st {
     pub const JUMP_R_ONTO: usize = 19;
     pub const LAND_L: usize = 20;
     pub const LAND_R: usize = 21;
+    pub const THROW_L: usize = 22;
+    pub const THROW_R: usize = 23;
+    pub const THROW_L_FAR: usize = 24;
+    pub const THROW_R_FAR: usize = 25;
     pub const CROUCH_L: usize = 26;
     pub const CROUCH_R: usize = 27;
     pub const CROUCHED_L: usize = 28;
@@ -53,6 +57,8 @@ pub mod st {
     pub const DOOR_R: usize = 43;
     pub const FROM_DOOR_L: usize = 44;
     pub const FROM_DOOR_R: usize = 45;
+    pub const HIT_L: usize = 48;
+    pub const HIT_R: usize = 49;
     pub const PIPE_UP: usize = 52;
     pub const PIPE_DOWN: usize = 53;
     pub const VENT_L: usize = 54;
@@ -71,6 +77,7 @@ pub struct Input {
     pub down: bool,
     pub run: bool,
     pub jump: bool,
+    pub throw: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,6 +86,10 @@ pub enum Event {
     Transition,
     /// The script set off the animation of the object in use.
     AnimateObject,
+    /// Throw a banana: banana script state, x offset from the thrower.
+    Throw { state: usize, dx: i32 },
+    /// The banana is done (landed or caught).
+    BananaGone,
 }
 
 pub struct Player {
@@ -105,7 +116,14 @@ pub struct Player {
     /// Collision x of the vent or trampoline in use (ALIGN_OBJECT).
     pub object_x: Option<i32>,
     pub events: Vec<Event>,
+    /// Whether the entity can collide with others (SET_COLLISION).
+    pub collides: bool,
+    loop_start: usize,
+    loop_left: u32,
 }
+
+/// Times a LOOP_BEGIN..LOOP block runs (the original count is not decoded yet).
+const LOOP_TIMES: u32 = 3;
 
 impl Player {
     pub fn new(script: Rc<Eseq>, x: i32, y: i32, state: usize) -> Self {
@@ -126,6 +144,9 @@ impl Player {
             hole_below: false,
             object_x: None,
             events: Vec::new(),
+            collides: true,
+            loop_start: 0,
+            loop_left: 0,
         };
         p.set(state);
         p
@@ -163,6 +184,10 @@ impl Player {
         (st::JUMP_L..=19).contains(&self.state)
     }
 
+    pub fn is_hit(&self) -> bool {
+        (st::HIT_L..=51).contains(&self.state)
+    }
+
     /// States where the player stands on the floor and keys are read.
     pub fn is_standing(&self) -> bool {
         matches!(self.state, st::FORWARD | st::IMPATIENT | st::FACE_L | st::FACE_R | st::LAND_L | st::LAND_R)
@@ -175,7 +200,14 @@ impl Player {
             st::FORWARD | st::IMPATIENT | st::FACE_L | st::FACE_R | st::LAND_L | st::LAND_R => {
                 let facing_right = matches!(self.state, st::FACE_R | st::LAND_R);
                 let facing_left = matches!(self.state, st::FACE_L | st::LAND_L);
-                if k.jump {
+                if k.throw && self.state != st::FORWARD && self.state != st::IMPATIENT {
+                    self.set(match (left, k.run) {
+                        (true, false) => st::THROW_L,
+                        (true, true) => st::THROW_L_FAR,
+                        (false, false) => st::THROW_R,
+                        (false, true) => st::THROW_R_FAR,
+                    });
+                } else if k.jump {
                     self.set(match (left || (k.left && !facing_right), k.run) {
                         (true, false) => st::JUMP_L,
                         (true, true) => st::JUMP_L_FAR,
@@ -201,7 +233,9 @@ impl Player {
             }
             st::WALK_L | st::RUN_L => {
                 let running = self.state == st::RUN_L;
-                if k.jump {
+                if k.throw {
+                    self.set(if running { st::THROW_L_FAR } else { st::THROW_L });
+                } else if k.jump {
                     self.set(if running { st::JUMP_L_FAR } else { st::JUMP_L });
                 } else if !k.left {
                     self.set(if k.right { st::TURN_TO_R } else { st::STOP_L });
@@ -211,7 +245,9 @@ impl Player {
             }
             st::WALK_R | st::RUN_R => {
                 let running = self.state == st::RUN_R;
-                if k.jump {
+                if k.throw {
+                    self.set(if running { st::THROW_R_FAR } else { st::THROW_R });
+                } else if k.jump {
                     self.set(if running { st::JUMP_R_FAR } else { st::JUMP_R });
                 } else if !k.right {
                     self.set(if k.left { st::TURN_TO_L } else { st::STOP_R });
@@ -308,6 +344,31 @@ impl Player {
                         }
                         self.pc += 1;
                     }
+                    cmd::THROW_BANANA => {
+                        self.events.push(Event::Throw { state: a.max(0) as usize, dx: b as i32 });
+                        self.pc += 1;
+                    }
+                    cmd::BANANA_LANDED | cmd::BANANA_EATEN => {
+                        self.events.push(Event::BananaGone);
+                        self.pc += 1;
+                    }
+                    cmd::SET_COLLISION => {
+                        self.collides = a != 0;
+                        self.pc += 1;
+                    }
+                    cmd::LOOP_BEGIN => {
+                        self.pc += 1;
+                        self.loop_start = self.pc;
+                        self.loop_left = LOOP_TIMES - 1;
+                    }
+                    cmd::LOOP => {
+                        if self.loop_left > 0 {
+                            self.loop_left -= 1;
+                            self.pc = self.loop_start;
+                        } else {
+                            self.pc += 1;
+                        }
+                    }
                     cmd::END => return,
                     // Sounds, items, chimps and hints are not handled yet.
                     _ => self.pc += 1,
@@ -354,6 +415,30 @@ mod tests {
         p.step();
         p.step();
         assert_eq!(p.state, st::FACE_L);
+    }
+
+    #[test]
+    fn loops_repeat_their_block() {
+        let c = |cmd, a| EOp::Cmd { cmd, a, b: 0 };
+        let states = vec![EState {
+            speed: 1,
+            direction: 0,
+            ops: vec![c(cmd::LOOP_BEGIN, 0), frame(0, 1), c(cmd::LOOP, 0), c(cmd::END, 0)],
+        }];
+        let mut p = Player::new(Rc::new(Eseq { sizes: vec![(1, 1)], states }), 0, 0, 0);
+        for _ in 0..10 {
+            p.step();
+        }
+        assert_eq!(p.x, LOOP_TIMES as i32);
+    }
+
+    #[test]
+    fn throwing_reports_the_banana() {
+        let c = |cmd, a, b| EOp::Cmd { cmd, a, b };
+        let states = vec![EState { speed: 1, direction: -1, ops: vec![c(cmd::THROW_BANANA, 2, 10), frame(0, 0)] }];
+        let mut p = Player::new(Rc::new(Eseq { sizes: vec![(1, 1)], states }), 0, 0, 0);
+        p.step();
+        assert_eq!(p.events, [Event::Throw { state: 2, dx: 10 }]);
     }
 
     #[test]

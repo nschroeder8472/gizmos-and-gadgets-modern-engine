@@ -8,6 +8,11 @@ use std::path::Path;
 /// Paragraph of the data segment (DGROUP) in the load image of the 1993 release.
 pub const DGROUP: usize = 0xEA7;
 
+/// Number of warehouse areas (building levels).
+pub const AREA_COUNT: usize = 15;
+const AREA_MAPS: u16 = 0x9e8;
+const CHIMP_ROOMS: u16 = 0x1bae;
+
 pub struct Exe {
     pub raw: Vec<u8>,
     image_start: usize,
@@ -40,6 +45,24 @@ impl Exe {
         self.word(DGROUP as u16, off)
     }
 
+    /// Warehouse map resource of an area (DS:0x9e8: one word per area; 15 areas, five
+    /// levels for each of the three buildings).
+    pub fn area_map(&self, area: usize) -> Option<u16> {
+        self.ds_word(AREA_MAPS + 2 * area as u16).filter(|&id| (0x347..=0x34f).contains(&id))
+    }
+
+    /// Starting rooms of an area's chimps (DS:0x1bae: a far pointer per area to
+    /// `{ i16 count; i16 room[count] }`). A room can be listed more than once.
+    pub fn chimp_rooms(&self, area: usize) -> Option<Vec<u16>> {
+        let at = CHIMP_ROOMS + 4 * area as u16;
+        let (off, seg) = (self.ds_word(at)?, self.ds_word(at + 2)?);
+        let n = self.word(seg, off)?;
+        if n > 16 {
+            return None;
+        }
+        (0..n).map(|i| self.word(seg, off + 2 + 2 * i)).collect()
+    }
+
     /// An animation script table at `DS:off`: `{ i16 count; far ptr to count far ptrs }`,
     /// each pointing to a list of words ending in -1. Words are animation resource ids,
     /// or -2 followed by a delay in game frames. Used by the director at `2c11:0000`.
@@ -63,5 +86,24 @@ impl Exe {
                 None
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn area_and_chimp_tables() {
+        let game = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../super-solvers-gizmos-gadgets");
+        let Ok(exe) = Exe::load(&game) else {
+            eprintln!("game files missing; skipped");
+            return;
+        };
+        let maps: Vec<u16> = (0..AREA_COUNT).map(|a| exe.area_map(a).unwrap()).collect();
+        assert_eq!(maps[..5], [0x347, 0x348, 0x348, 0x349, 0x349]);
+        assert_eq!(maps[14], 0x34f);
+        assert_eq!(exe.chimp_rooms(0).unwrap(), [1, 5]);
+        assert_eq!(exe.chimp_rooms(14).unwrap().len(), 10);
     }
 }
