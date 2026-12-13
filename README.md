@@ -50,12 +50,12 @@ the working directory for imports.
 | Palettes | Scene backgrounds are exact (12 pairs from code plus the N+1 rule). Sprites are heuristic in the pipeline; the engine logs the palette each picture is really drawn with (`SSG_PALETTE_LOG`) and `pipeline/hd_variants.py` renders those for upscaling as `<stem>@<hash>.png` |
 | Delta animations (archive 3 `D`) | Done: 202 frames (ending cutscene etc.) |
 | Text (`S T H`) | Extracted |
-| Fonts (`F`, `fnt\x1a`) | Not decoded yet: header `ver, nchars, height, ?`, a u16 offset table, then glyph bitmaps |
+| Fonts (`F`, `fnt\x1a`) | Done: fonts 0009 and 000a (1-bit glyphs). The other `F` records in archive 2 are not fonts |
 | `R` | Race track paths: 6-byte records (x, y, flag) |
 | Animations (`A`, some `S`) and placements (`I`) | Done: 25 animation definitions, script tables in the exe, `I` placement lists. See format notes |
 | `W`, structured `D`, `L M` group sub-records, big `A` 0347-034f | Not yet decoded. `W` 11d6+n is loaded per building |
 | AI upscale | SeedVR2 7B fp8 through ComfyUI is the chosen model. It turns dithered gradients into smooth tones, keeps text legible and takes about 1 s per screen on the RTX 5090. Images under 16 px fall back to 4x_NMKD-Siax. GAN models (Siax, Remacri, Real-ESRGAN) amplify dithering into texture |
-| Engine | Milestone 2: plays the opening sequence from the original animation scripts with original timing and palette fades, then a scene viewer. Loads the original data files, swaps in the HD pack (H toggles), maps the mouse to 320x200 coordinates. Build with `cd engine && cargo run --release -- [game_dir] [hd_dir]`. Not yet: speech text (fonts), sound |
+| Engine | Milestone 2: plays the opening sequence from the original animation scripts with original timing and palette fades, then a scene viewer. Loads the original data files, swaps in the HD pack (H toggles), maps the mouse to 320x200 coordinates. Build with `cd engine && cargo run --release -- [game_dir] [hd_dir]`. Milestone 3: full intro with story text, and the sign-in screen (player list, typing, buttons, `players.dat` in the original format, saved per user). Not yet: sound, warehouse |
 
 ## Format notes (Gizmos & Gadgets, DOS)
 
@@ -95,6 +95,17 @@ the working directory for imports.
 - **Group** (type 0x01): a u16 offset table of sub-records, each `type, 0, payload`.
   - Sprite frames are numbered over the non-`P` sub-records; one whose payload starts with 0 ends the list (`15df:023b`).
 - **Placement list** (`I` sub-records in a group): `I (x, y)` then the picture it places, ended by `x = -1` (`2c11:03a7`).
+
+### Game flow
+- **State runner** `12e0:000f` walks a table of far function pointers; each returns 0 (next), -1 (stop), -2 (back) or a new index.
+- **Main table** DS:0xC2: 1 intro (`2c11:0913`), 2 sign-in (`2caa:1240`), 6 warehouse (`2dee:1a90`), 7 the room loop (`12e0:0619`), then races and puzzles.
+- **Intro table** DS:0x20A8: title, dawn, six story pages (text 1019-101e), chimp animation, city, sign-in prompt.
+
+### Text and players
+- **Font** (`fnt\x1a`): flags (bit 0 = 1-bit glyphs), count, height, spacing, then per code `y_offset, width[, len, glyph]`. A glyph is `full_bytes, extra_bits, u16 rows` then LSB-first rows. Space advances 3; line height is height + 1.
+- **Text escapes**: `ff cmd .. ff` inside strings (font, centring, underline); `\x18` is the Enter-key icon in font 0.
+- **players.dat**: `USR\x1a`, u16 0x0c, u16 count, then 99 slots of `name[16], level, state, record`; per-player progress follows at 0x8a0.
+- **Hotspots** (DS:0x20f0 etc.): `flags, x, y, w, h, ?, ?, ?, press code, hover code, ?, picture group`. Button groups hold normal, pressed and disabled frames.
 
 ### Animation
 - **Timing**: the PIT is set to 1193182 / 8192 = 145.65 Hz. A game frame is 4 ticks (about 36.4 fps). Seconds are converted with `* 146`.

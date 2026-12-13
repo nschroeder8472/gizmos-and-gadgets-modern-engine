@@ -12,19 +12,23 @@
 //!
 //! Testing hooks: SSG_SHOT=<prefix> saves every viewer scene and exits;
 //! SSG_SHOT_INTRO=<prefix> saves the intro every half second and exits when it ends;
+//! SSG_SHOT_SIGNIN=<prefix> saves the sign-in screen with a typed name and exits;
 //! SSG_PALETTE_LOG=<file.json> records every (picture, palette) pair drawn, written on exit.
 
 mod anim;
 mod assets;
 mod exe;
 mod intro;
+mod players;
 mod screen;
+mod signin;
 mod text;
 
 use std::path::PathBuf;
 
 use assets::{Assets, PicRef};
 use intro::Intro;
+use signin::{Outcome, SignIn};
 use macroquad::prelude::*;
 use screen::Screen;
 
@@ -104,7 +108,10 @@ async fn main() {
     }
     let shot = std::env::var("SSG_SHOT").ok();
     let intro_shot = std::env::var("SSG_SHOT_INTRO").ok();
-    let mut intro = (shot.is_none()).then(|| Intro::new(&mut assets));
+    let signin_shot = std::env::var("SSG_SHOT_SIGNIN").ok();
+    let mut intro = (shot.is_none() && signin_shot.is_none()).then(|| Intro::new(&mut assets));
+    let mut signin: Option<SignIn> = signin_shot.is_some().then(|| SignIn::new(&mut assets));
+    let mut player: Option<String> = None;
     let (mut frame, mut shot_clock, mut shot_n) = (0u32, 0.0f32, 0u32);
     let mut scene = 0usize;
     loop {
@@ -142,6 +149,32 @@ async fn main() {
                     break;
                 }
                 intro = None;
+                signin = Some(SignIn::new(&mut assets));
+            }
+            next_frame().await;
+            continue;
+        }
+
+        if let Some(si) = signin.as_mut() {
+            si.update(&scr);
+            si.draw(&mut assets, &scr);
+            if let Some(prefix) = &signin_shot {
+                frame += 1;
+                if frame == 5 {
+                    si.type_text("Ada Lovelace");
+                }
+                if frame == 10 {
+                    get_screen_data().export_png(&format!("{prefix}_{mode}.png"));
+                    break;
+                }
+            }
+            match si.outcome.take() {
+                Some(Outcome::Start(p)) => {
+                    player = Some(p.name);
+                    signin = None;
+                }
+                Some(Outcome::Quit) => break,
+                None => {}
             }
             next_frame().await;
             continue;
@@ -168,7 +201,8 @@ async fn main() {
         }
 
         let mouse = scr.mouse().map(|m| format!("({:.0}, {:.0})", m.x, m.y)).unwrap_or_default();
-        let hud = format!("{name}  [{pic:04x}]  {mode}  {mouse}   <-/-> scene, I intro, H toggle HD, Esc quit");
+        let who = player.as_deref().map(|p| format!("player {p}  ")).unwrap_or_default();
+        let hud = format!("{who}{name}  [{pic:04x}]  {mode}  {mouse}   <-/-> scene, I intro, H toggle HD, Esc quit");
         draw_rectangle(0.0, 0.0, screen_width(), 26.0, Color::new(0.0, 0.0, 0.0, 0.6));
         draw_text(&hud, 8.0, 19.0, 22.0, WHITE);
         if let Some(prefix) = &shot {
