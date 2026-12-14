@@ -72,6 +72,8 @@ pub mod actor {
     pub const COLLIDE: usize = 14;
     pub const W13: usize = 16;
     pub const PREV_ROOM: usize = 20;
+    /// The player's safe frames after a chimp hit (entity word 0x1f, DS:0x3578).
+    pub const SAFE: usize = 21;
     pub const WORDS: usize = 23;
 }
 

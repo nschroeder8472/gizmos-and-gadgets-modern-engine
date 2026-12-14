@@ -97,8 +97,10 @@ impl Warehouse {
             // back out of the room's green pipe
             fill(&mut actors[0], 0, 0, st::PIPE_DOWN, room, 0);
         } else {
-            let state = if p.facing_left() { st::FACE_L } else { st::FACE_R };
-            fill(&mut actors[0], p.x, p.y, state, room, p.floor);
+            fill(&mut actors[0], p.x, p.y, p.state, room, p.floor);
+            actors[0][actor::STEP] = p.step_index() as i16;
+            actors[0][actor::COLLIDE] = p.collides as i16;
+            actors[0][actor::SAFE] = self.safe_frames.min(i16::MAX as u32) as i16;
         }
         actors[1][actor::DISABLED] = 1;
         for (i, a) in actors.iter_mut().enumerate().skip(FIRST_CHIMP) {
@@ -180,14 +182,7 @@ impl Warehouse {
             }
             self.spawn_player();
             if a[actor::STATE] as usize != st::PIPE_DOWN {
-                let kind = self.view().map(|v| v.kind);
-                if let (Some(kind), Some(p)) = (kind, self.player.as_mut()) {
-                    p.floor = floor_of(kind, a);
-                    p.x = a[actor::X] as i32;
-                    p.y = kind.floor_y(p.floor);
-                    p.y_set = false;
-                    p.set(if a[actor::STATE] % 2 == 0 { st::FACE_L } else { st::FACE_R });
-                }
+                self.resume_player(a, floor_of);
             }
         }
         let level = self.level;
@@ -255,10 +250,52 @@ impl Warehouse {
         self.trace_chimps("resume");
     }
 
+    /// `1834:0b95` for the player: it goes on in its saved state from its saved step, with
+    /// what the state needs (a door, hole, vent or trampoline, the package) found again as
+    /// on entering it; a state its script lacks or leaves empty leaves it standing.
+    fn resume_player(&mut self, a: &[i16; actor::WORDS], floor_of: impl Fn(ViewKind, &[i16; actor::WORDS]) -> i32) {
+        let (Some(room), Some(kind)) = (self.current().cloned(), self.view().map(|v| v.kind)) else { return };
+        let Some(mut p) = self.player.take() else { return };
+        p.floor = floor_of(kind, a);
+        p.x = a[actor::X] as i32;
+        p.y = a[actor::Y] as i32;
+        p.y_set = false;
+        let state = a[actor::STATE].max(0) as usize;
+        let usable = p.script.states.get(state).is_some_and(|s| !matches!(s.ops.as_slice(), [tlc::eseq::EOp::Cmd { cmd: tlc::eseq::cmd::END, .. }]));
+        if usable {
+            let mut touch = self.player_touches(&room, &p);
+            if (st::VENT_L..=67).contains(&state) && !matches!(touch.object, Some(CollRef::Animated(_))) {
+                // up in the air over a vent, trampoline or paddle: the one below
+                let cx = p.center_x();
+                touch.object = room
+                    .animated
+                    .iter()
+                    .position(|o| o.coll_flags & 0x780 != 0 && (o.coll.x as i32) <= cx && cx < (o.coll.x + o.coll.w) as i32)
+                    .map(CollRef::Animated);
+            }
+            self.player_enter(&room, kind, &mut p, state, &touch);
+            p.resume_at(a[actor::STEP].max(0) as usize);
+        } else {
+            p.set(if state % 2 == 0 { st::FACE_L } else { st::FACE_R });
+        }
+        p.collides = a[actor::COLLIDE] != 0;
+        if p.is_standing() {
+            p.y = kind.floor_y(p.floor);
+        }
+        self.safe_frames = a[actor::SAFE].max(0) as u32;
+        self.player = Some(p);
+    }
+
     /// With SSG_TRACE_STATES: each chimp's room, state, step, place and door timer.
     fn trace_chimps(&self, when: &str) {
         if std::env::var_os("SSG_TRACE_STATES").is_none() {
             return;
+        }
+        if let Some(p) = self.player.as_ref() {
+            eprintln!(
+                "{when} player: room {} state {} step {} x {} y {} floor {} collides {} safe {}",
+                self.room, p.state, p.step_index(), p.x, p.y, p.floor, p.collides, self.safe_frames
+            );
         }
         for (i, c) in self.chimps.iter().enumerate() {
             eprintln!(

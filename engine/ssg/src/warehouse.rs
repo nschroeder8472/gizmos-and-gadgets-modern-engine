@@ -1508,13 +1508,19 @@ impl Warehouse {
             if chimp::on_floor(c.e.state) {
                 c.e.y = Self::chimp_y(self.level, kind, c.e.floor);
             }
-            // walls hold the chimp back; its think turns it round (word 0x19)
+            // walls hold the chimp back; its think turns it round (word 0x19). Only a wall
+            // on the side it moves to stops it, so one that starts inside a wall (x 300 is
+            // past the right one) can walk out.
             c.wall = 0;
             if c.e.last_dx != 0 {
-                let (cx, floor) = (c.e.center_x(), c.e.floor);
-                if room.obstacles.iter().any(|o| o.level as i32 == floor && cx + HALF_BODY > o.b as i32 && cx - HALF_BODY < (o.b + o.d) as i32) {
-                    c.wall = c.e.last_dx.signum();
-                    c.e.x -= c.e.last_dx;
+                let (cx, floor, dx) = (c.e.center_x(), c.e.floor, c.e.last_dx);
+                let ahead = |o: &&tlc::area::LevelRecord| {
+                    let mid = o.b as i32 + o.d as i32 / 2;
+                    o.level as i32 == floor && cx + HALF_BODY > o.b as i32 && cx - HALF_BODY < (o.b + o.d) as i32 && (mid - cx).signum() == dx.signum()
+                };
+                if room.obstacles.iter().find(ahead).is_some() {
+                    c.wall = dx.signum();
+                    c.e.x -= dx;
                 }
             }
             for event in std::mem::take(&mut c.e.events) {
