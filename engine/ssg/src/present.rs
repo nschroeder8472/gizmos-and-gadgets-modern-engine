@@ -176,8 +176,11 @@ vec4 T(vec2 p) {
 void main() {
     vec2 pos = uv / texel;
     vec2 cell = floor(pos);
-    // inside a source pixel its own colour; across a boundary a blend one window pixel wide
-    vec2 p = cell + 0.5 + clamp((pos - cell - 0.5) * scale, -0.5, 0.5) - 0.5;
+    // inside a source pixel its own colour; only the last half window pixel on each side
+    // of a boundary blends towards the neighbour (50% right on the boundary)
+    vec2 d = pos - cell - 0.5;
+    vec2 range = vec2(max(0.5 - 0.5 / scale, 0.0));
+    vec2 p = cell + (d - clamp(d, -range, range)) * scale;
     vec2 i = floor(p);
     vec2 w = p - i;
     vec4 c = mix(mix(T(i), T(i + vec2(1.0, 0.0)), w.x), mix(T(i + vec2(0.0, 1.0)), T(i + vec2(1.0, 1.0)), w.x), w.y);
