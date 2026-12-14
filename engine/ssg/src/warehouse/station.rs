@@ -345,8 +345,10 @@ impl Warehouse {
                 v.push((p, Rect::new(x as f32, y as f32, s.logical.x, s.logical.y), z));
             }
         }
-        // 2dee:0401 keeps the list with the highest order first
-        v.sort_by_key(|&(_, _, z)| -z);
+        // 19c0:00a6 with the comparator 2dee:0401 (called with the entry in the list and
+        // the new one) inserts before the first entry of a higher order, so the list runs
+        // from the lowest order up, and 2dee:070a draws it in that order: higher in front
+        v.sort_by_key(|&(_, _, z)| z);
         v
     }
 

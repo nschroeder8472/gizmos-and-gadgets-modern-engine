@@ -15,7 +15,7 @@
 //! SSG_SHOT_SIGNIN=<prefix> saves the sign-in screen with a typed name and exits;
 //! SSG_SHOT_WALK=<prefix> plays the key script SSG_WALK (e.g. "R60 r40 J20 L60": R/L walk,
 //! r/l run, J jump, U up, D down, T throw, W wait, Mx,y a click for one frame; numbers are game frames) in room SSG_WALK_ROOM
-//! ("area,room", 0-based; areas are building * 5 + level), optionally standing at SSG_WALK_AT ("floor,x"), carrying the first SSG_GIVE_PARTS parts (SSG_RACE=best or worst: straight into the race with a built vehicle), saving every 6th frame;
+//! ("area,room", 0-based; areas are building * 5 + level), optionally standing at SSG_WALK_AT ("floor,x"), carrying the first SSG_GIVE_PARTS parts (SSG_RACE=best or worst: straight into the race with a built vehicle; station-best or station-worst: the tube station with it), saving every 6th frame;
 //! SSG_CHIMP_AT ("floor,x") moves the level's first chimp there, walking left;
 //! SSG_TRACE_STATES=1 prints every player state change;
 //! SSG_TRACE_CHIMPS=1 prints every chimp state change with the chimp's number and room;
@@ -187,7 +187,11 @@ async fn main() {
         }
         if let Ok(v) = std::env::var("SSG_RACE") {
             wh.player_name = "Ada".into();
-            wh.debug_race(&mut assets, v == "worst");
+            if let Some(w) = v.strip_prefix("station-") {
+                wh.debug_vehicle(&mut assets, w == "worst");
+            } else {
+                wh.debug_race(&mut assets, v == "worst");
+            }
         }
         if let Ok(v) = std::env::var("SSG_TECH") {
             // best level won per building, e.g. "4,1,-1"

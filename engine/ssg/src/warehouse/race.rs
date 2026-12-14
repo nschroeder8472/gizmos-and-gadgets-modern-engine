@@ -516,6 +516,13 @@ impl Warehouse {
     /// For captures: the player in the tube station with every part, the vehicle built
     /// from the best (or, with `worst`, the first) part of each needed kind, racing.
     pub fn debug_race(&mut self, assets: &mut Assets, worst: bool) {
+        self.debug_vehicle(assets, worst);
+        self.start_race(assets, false);
+    }
+
+    /// Opens the tube station with a vehicle built from the best (or worst) part of each
+    /// kind (testing).
+    pub fn debug_vehicle(&mut self, assets: &mut Assets, worst: bool) {
         self.give_parts(self.part_defs.len());
         self.station_return = Some(self.room);
         self.enter_room(assets, TUBE_STATION);
@@ -530,7 +537,6 @@ impl Warehouse {
                 self.parts_on_vehicle += 1;
             }
         }
-        self.start_race(assets, false);
     }
 
     pub(super) fn in_race(&self) -> bool {

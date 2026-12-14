@@ -279,7 +279,8 @@ hardware palette shows it in the screen's colours.
 - Clicking the part in the middle picks it up (`0ee7`); it follows the mouse inside (0, 9)-
   (319, 154) and its name covers the status bar's labels. Dropped on the platform (0x48,
   0x75, 0xb4 x 0x30) it goes on the vehicle (`1188`): flag 0x8000, its pieces drawn with
-  the vehicle picture, the highest order first. Dropped on the recycler (0x30, 0x61, 0x2d
+  the vehicle picture, the lowest order first (`19c0:00a6` with the comparator
+  `2dee:0401`, drawn by `2dee:070a`), so a higher order is in front. Dropped on the recycler (0x30, 0x61, 0x2d
   x 0x29) it is recycled as from the status bar; dropped on the shelf it goes back. A click
   on a piece of the vehicle takes the part off again (`1330`, `060f`).
 - Paint (kind 0xb) is not put on the vehicle: it recolours the paintable parts
