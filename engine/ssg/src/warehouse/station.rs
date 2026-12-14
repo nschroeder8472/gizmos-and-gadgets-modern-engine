@@ -516,6 +516,18 @@ impl Warehouse {
         if let Some(s) = picture(assets, if st.light_on { LIGHT_ON } else { LIGHT_OFF }, &pal) {
             scr.draw(&s, LIGHT_AT);
         }
+        // the running conveyor's belts (0xc, 0xd at y 75-83 and 114, 0xf at 107-115) go
+        // behind the parts standing on it, as the still belts of the background do
+        if st.scroll != st.index as i32 * SHELF_STEP {
+            let belts: Vec<(PicRef, Vec2)> =
+                st.gears.iter().filter_map(|a| a.picture().map(|p| (p, vec2(a.pos.0 as f32, a.pos.1 as f32)))).collect();
+            for (p, at) in belts {
+                if let Some(s) = assets.sprite(p, &pal) {
+                    scr.draw(&s, at);
+                }
+            }
+        }
+        let st = self.station.as_ref().unwrap();
         // the shelf
         let dragged = st.drag.as_ref().map(|d| d.part);
         for slot in 0..st.shelf.len() {
@@ -539,9 +551,6 @@ impl Warehouse {
         }
         let st = self.station.as_ref().unwrap();
         let mut actors: Vec<&Actor> = Vec::new();
-        if st.scroll != st.index as i32 * SHELF_STEP {
-            actors.extend(st.gears.iter());
-        }
         actors.extend(st.light.iter());
         actors.extend(st.tube.iter().map(|(a, _)| a));
         let shown: Vec<(PicRef, Vec2)> =
