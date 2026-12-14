@@ -19,6 +19,8 @@ use crate::anim::Rng;
 pub enum Outcome {
     /// Solved; `go_through` when the player pressed Enter on the solved message ("Press
     /// Enter to go through the door", DS:0xb144), otherwise they stay in front of the door.
+    /// The engine also goes through on a click on the message; the original seems to leave
+    /// the player in front of the door then, which in play felt like being thrown out.
     Solved { go_through: bool },
     Left,
 }

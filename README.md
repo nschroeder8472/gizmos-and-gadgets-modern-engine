@@ -839,7 +839,7 @@ When a puzzle is solved, `12e0:0a24` opens both ends:
 - kind 9, collision 0x4;
 - picture 0x30e (782) in large rooms or 0x33c (828) in small ones.
 
-With Enter on the solved message (DS:0xb144) the player comes out of the other end. An
+With Enter on the solved message (DS:0xb144) the player comes out of the other end. The engine also goes through on a click on the message (not in the original, where a click seems to leave the player in front of the door). An
 open door always leads to its other end.
 
 The engine follows all of this (`puzzles.rs`, `Warehouse::solve_door`). All eight puzzle types are

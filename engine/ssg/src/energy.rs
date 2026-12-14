@@ -179,7 +179,7 @@ impl EnergyScreen {
     pub fn click(&mut self, assets: &Assets, p: Vec2) {
         if self.overlay.take().is_some() {
             if self.solved {
-                self.outcome = Some(Outcome::Solved { go_through: false });
+                self.outcome = Some(Outcome::Solved { go_through: true });
             }
             return;
         }

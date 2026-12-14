@@ -376,7 +376,7 @@ impl ForceScreen {
         self.mouse = p;
         if self.ui.overlay.take().is_some() {
             if self.solved {
-                self.outcome = Some(Outcome::Solved { go_through: false });
+                self.outcome = Some(Outcome::Solved { go_through: true });
             }
             return;
         }
