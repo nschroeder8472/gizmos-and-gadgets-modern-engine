@@ -1388,6 +1388,12 @@ impl Warehouse {
             self.draw_station(assets, scr);
             self.station_palette().unwrap_or_else(|| self.palette.clone())
         };
+        // The tube station (0x2b, the paint colours) and the races load colours 0x20-0x3f
+        // over the ones the bar's pictures and part icons use; with one hardware palette
+        // the original shows the bar in those colours. The engine keeps the bar's own.
+        let mut pal = pal;
+        assets.apply_group_palette(&mut pal, ResourceId(crate::status::PICTURES));
+        assets.apply_group_palette(&mut pal, ResourceId(self.status.icon_group));
         let items = self.status_items();
         self.status.draw(assets, scr, &pal, &items, scr.mouse());
     }

@@ -265,13 +265,17 @@ of the tube (animation 0x1b, sequence 1) over the room's picture, with palette f
 0x2b and the vehicle's fragment. The sign shows the building's name (picture 0x1f +
 building at 5, 26) and the sector of the level (0x21 + DS:0xb2[level] at 104, 25). The
 shelf on the right holds badges (x01 0x1a), picture i at x DS:0x22e2[i] and y
-DS:0x22ec[building] - 2i for each level done; the engine knows only the current building.
+DS:0x22ec[building] - 2i for each level done; the engine knows only the current building. Fragment 0x2b (the paint colours) covers 0x20-0x3f, the colours of the status bar's
+pictures and part icons, as do the races' palettes; the engine draws the bar with its own
+fragments (0x1058 and the area's icon group) on these screens, where the original's one
+hardware palette shows it in the screen's colours.
 
 - The conveyor (`2dee:028f`, `0804`) holds the parts carried when the player arrived. Part
   k stands with its middle at x 160 - 100k (+ 100 x the current index), its bottom at y
   113, and only x 0x5d-0xe2 is drawn. The arrows at (0x71, 0x23) and (0xad, 0x23), 34 x 14,
   or Left and Right, move it by one part, 4 pixels a frame; animations 0xc and 0xd turn
-  with the direction (sequence 0 left, 1 right), 0xf and 0x11 run along.
+  with the direction (sequence 0 left, 1 right), 0xf and 0x11 run along. Their belt strips are
+  drawn behind the parts, as the still belts of the background are.
 - Clicking the part in the middle picks it up (`0ee7`); it follows the mouse inside (0, 9)-
   (319, 154) and its name covers the status bar's labels. Dropped on the platform (0x48,
   0x75, 0xb4 x 0x30) it goes on the vehicle (`1188`): flag 0x8000, its pieces drawn with
