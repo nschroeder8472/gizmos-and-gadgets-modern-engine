@@ -145,8 +145,14 @@ overlaps a jump-table spot (`state, x, new state, width, animated object`) becom
 spot's state, a jump onto that trampoline.
 The engine adds what each state needs from the object touched: the door or hole's target
 room, the hole's centre, the vent, trampoline or paddle for the align and animate commands.
-Walls (the obstacle lists) hold the player back without a state change. Chimps' hits
-(0x1000/0x2000 in the tables) stay with the engine's own chimp code.
+Walls (the obstacle lists) hold the player back without a state change.
+Chimps knock the player over through the tables too: before the collision list,
+`1adb:03b0` tests the entities of DS:0x13a0 (the chimps, 2-11) that are enabled, collide,
+and share the player's room and floor; the first whose frame overlaps the player's gives
+0x1000 when it faces left, 0x2000 when right, and is remembered (word 0x37). The hit
+states 48-51 start with HIT_BY_CHIMP (`18f5:0180`): the player is safe for 0x96 frames
+(DS:0x3578, during which `18f5:029b` clears 0x3000 from the flags) and the chimp takes a
+random part the player carries, putting its own elsewhere.
 
 Paddles (sprite 0x346, kinds 21 and 22) are tipping floor flaps: running left onto a
 0x400 paddle (keys 0x11) is state 60, flung up a floor; walking (keys 0x01) is 62, a hop on

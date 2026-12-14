@@ -109,6 +109,8 @@ pub enum Event {
     PickUp,
     /// Drop the part being carried (DROP_PART, chimps).
     DropPart,
+    /// Knocked over by a chimp (HIT_BY_CHIMP, `18f5:0180`): it takes a part.
+    HitByChimp,
 }
 
 pub struct Player {
@@ -304,6 +306,10 @@ impl Player {
                     }
                     cmd::PICK_UP => {
                         self.events.push(Event::PickUp);
+                        self.pc += 1;
+                    }
+                    cmd::HIT_BY_CHIMP => {
+                        self.events.push(Event::HitByChimp);
                         self.pc += 1;
                     }
                     cmd::DROP_PART => {

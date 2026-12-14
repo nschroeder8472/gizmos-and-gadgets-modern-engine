@@ -54,6 +54,9 @@ mod coll {
     pub const PADDLE_L: u16 = 0x400;
     /// Set for the player over a package (not an object flag).
     pub const PACKAGE: u16 = 0x800;
+    /// Set for the player touching a chimp facing left or right.
+    pub const CHIMP_LEFT: u16 = 0x1000;
+    pub const CHIMP_RIGHT: u16 = 0x2000;
 }
 
 
@@ -142,6 +145,8 @@ struct Touch {
     object: Option<CollRef>,
     /// The package under the player: (x, floor).
     package: Option<(i32, i32)>,
+    /// The chimp running into the player.
+    chimp: Option<usize>,
 }
 
 pub struct Warehouse {
@@ -221,6 +226,8 @@ pub struct Warehouse {
     banana_packages: usize,
     /// Package the player is picking up.
     picking: Option<(i32, i32)>,
+    /// The chimp that knocked the player over (DS:0x7a8a word 0x37).
+    hit_by: Option<usize>,
     /// The player's state tables (DS:0x127e).
     state_table: Rc<crate::player_table::StateTable>,
     /// Game frames without a key held (the idle key comes once, `198d:02b8`).
@@ -389,6 +396,7 @@ impl Warehouse {
             player_name: String::new(),
             banana_packages: 0,
             picking: None,
+            hit_by: None,
             state_table: Rc::new(crate::player_table::StateTable::load(&assets.exe)),
             key_idle: 0,
             levels: Default::default(),
@@ -971,7 +979,7 @@ impl Warehouse {
             }
         }
         if let (Some(room), Some(kind)) = (self.current().cloned(), self.view().map(|v| v.kind)) {
-            self.chimps_frame(&room, kind, &mut p);
+            self.chimps_frame(&room, kind);
             self.bananas_frame(kind);
         }
         self.player = Some(p);
@@ -1004,6 +1012,16 @@ impl Warehouse {
         if let Some(k) = self.packages.get(self.room).and_then(|l| l.iter().find(|k| k.floor == p.floor && k.x < px + pw && px < k.x + k.w)) {
             t.flags |= coll::PACKAGE;
             t.package = Some((k.x, k.floor));
+        }
+        // another entity: the first chimp of the room on this floor whose frame overlaps;
+        // 0x1000 when it faces left, 0x2000 right
+        if p.collides {
+            if let Some((i, c)) = self.chimps.iter().enumerate().find(|(_, c)| {
+                c.room == self.room && c.e.collides && !c.e.hidden && c.e.floor == p.floor && overlap(&c.e, p, 0)
+            }) {
+                t.flags |= if c.e.facing_left() { coll::CHIMP_LEFT } else { coll::CHIMP_RIGHT };
+                t.chimp = Some(i);
+            }
         }
         let list = room.collisions.get(p.floor.max(0) as usize).map(Vec::as_slice).unwrap_or(&[]);
         for &c in list {
@@ -1075,6 +1093,7 @@ impl Warehouse {
                 }
             }
             st::PIPE_UP => self.pending = Some(Pending::Pipe),
+            st::HIT_L..=51 => self.hit_by = t.chimp,
             st::PICK_UP_L | st::PICK_UP_R => self.picking = t.package,
             st::DOOR_L | st::DOOR_R => {
                 if let Some((_, _, target)) = object(t.object) {
@@ -1118,7 +1137,12 @@ impl Warehouse {
     fn player_frame(&mut self, assets: &mut Assets, room: &Room, kind: ViewKind, p: &mut Player, input: Input) {
         let mut input = input;
         input.throw &= self.bananas_left > 0;
-        let touch = self.player_touches(room, p);
+        let mut touch = self.player_touches(room, p);
+        // 18f5:029b: no chimp hits while the player is safe after one
+        if self.safe_frames > 0 {
+            touch.flags &= !(coll::CHIMP_LEFT | coll::CHIMP_RIGHT);
+            touch.chimp = None;
+        }
         let keys = self.player_keys(p, input);
         if keys != 0 && std::env::var_os("SSG_TRACE_KEYS").is_some() {
             eprintln!("keys {keys:#x} flags {:#x} state {} -> {:?}", touch.flags, p.state, self.state_table.lookup(p.state, keys, touch.flags));
@@ -1219,6 +1243,7 @@ impl Warehouse {
                     }
                 }
                 Event::BananaGone | Event::DropPart => {}
+                Event::HitByChimp => self.hit_by_chimp(),
                 Event::Transition => {
                     let left = p.facing_left();
                     match self.pending.take() {
@@ -1382,8 +1407,27 @@ impl Warehouse {
         }
     }
 
+    /// `18f5:0180`: the player's hit script reached HIT_BY_CHIMP: safe for 0x96 frames,
+    /// and the chimp takes one of the player's parts at random (dropping its own elsewhere).
+    fn hit_by_chimp(&mut self) {
+        self.safe_frames = SAFE_AFTER_HIT;
+        let Some(c) = self.hit_by.take() else { return };
+        if self.parts.is_empty() || c >= self.chimps.len() {
+            return;
+        }
+        let i = self.rng.next() as usize % self.parts.len();
+        let part = self.parts[i];
+        self.off_vehicle(part);
+        self.parts.remove(i);
+        if let Some(old) = self.chimps[c].held.replace(part) {
+            self.place_elsewhere(old);
+        }
+        let items = self.status_items();
+        self.status.removed(&items, i);
+    }
+
     /// Runs the chimps in the shown room; chimps elsewhere wait where they are.
-    fn chimps_frame(&mut self, room: &Room, kind: ViewKind, p: &mut Player) {
+    fn chimps_frame(&mut self, room: &Room, kind: ViewKind) {
         self.safe_frames = self.safe_frames.saturating_sub(1);
         let Some(view) = Self::entity_view(&self.chimp_views, kind) else { return };
         let script = view.script.clone();
@@ -1449,25 +1493,6 @@ impl Warehouse {
                             c.e.set(if left { chimp::FALL_IN_L } else { chimp::FALL_IN_R });
                         }
                         _ => c.e.set(chimp::WALK_L),
-                    }
-                }
-            }
-            // A chimp running into the player knocks it over.
-            if c.room == here && c.e.collides && chimp::on_floor(c.e.state) && self.safe_frames == 0 && can_be_hit(p) {
-                if c.e.floor == p.floor && overlap(&c.e, p, 6) {
-                    p.set(if p.facing_left() { st::HIT_L } else { st::HIT_R });
-                    self.safe_frames = SAFE_AFTER_HIT;
-                    // The chimp grabs one of the player's parts at random.
-                    if !self.parts.is_empty() {
-                        let i = self.rng.next() as usize % self.parts.len();
-                        let part = self.parts[i];
-                        self.off_vehicle(part);
-                        self.parts.remove(i);
-                        if let Some(old) = c.held.replace(part) {
-                            self.place_elsewhere(old);
-                        }
-                        let items = self.status_items();
-                        self.status.removed(&items, i);
                     }
                 }
             }
@@ -1565,10 +1590,6 @@ fn overlap(a: &Player, b: &Player, inset: i32) -> bool {
     aw > 0 && bw > 0 && ax < bx + bw && bx < ax + aw
 }
 
-/// The player can be knocked over while on its feet in the room.
-fn can_be_hit(p: &Player) -> bool {
-    !p.hidden && (p.is_standing() || p.is_walking() || matches!(p.state, st::STOP_L | st::STOP_R | 10 | 11 | 22..=31))
-}
 
 /// Random chimp behaviour. The original uses per-state probability tables (Win32
 /// `chimp_rand_behavior_table`), not decoded yet; these rates are approximations.

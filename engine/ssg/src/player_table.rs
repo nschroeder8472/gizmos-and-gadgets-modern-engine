@@ -129,6 +129,10 @@ mod tests {
         // forward: idle goes impatient, which keeps its step
         assert_eq!(next(0, key::IDLE, 0), Some(1));
         assert_eq!(t.lookup(1, key::IDLE, 0), Some(Next { state: 1, keep_step: true }));
+        // a chimp facing left (0x1000) or right (0x2000) knocks the player over
+        assert_eq!(next(0, 0, 0x1000), Some(51));
+        assert_eq!(next(2, key::LEFT, 0x2000), Some(50));
+        assert_eq!(next(7, key::RIGHT, 0x1000), Some(51));
         // mid-jump states have no table
         assert!(t.entries(12).is_empty());
     }
