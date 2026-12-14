@@ -142,21 +142,6 @@ fn part_picture(assets: &mut Assets, id: u16, pal: &Palette) -> Option<crate::as
 }
 
 /// Draws the part of a sprite between x0 and x1.
-fn draw_clipped(scr: &Screen, s: &crate::assets::Sprite, at: Vec2, x0: f32, x1: f32) {
-    let (l, r) = (at.x.max(x0), (at.x + s.logical.x).min(x1));
-    if r <= l {
-        return;
-    }
-    let k = s.texture.width() / s.logical.x;
-    let src = Rect::new((l - at.x) * k, 0.0, (r - l) * k, s.texture.height());
-    let p = scr.to_window(vec2(l, at.y));
-    draw_texture_ex(&s.texture, p.x, p.y, WHITE, DrawTextureParams {
-        dest_size: Some(vec2(r - l, s.logical.y) * scr.scale),
-        source: Some(src),
-        ..Default::default()
-    });
-}
-
 impl Warehouse {
     /// `2dee:1a90`: the player arrives in the tube station.
     pub(super) fn open_station(&mut self, assets: &mut Assets) {
@@ -540,7 +525,7 @@ impl Warehouse {
             let Some(r) = self.shelf_rect(assets, slot) else { continue };
             let Some(def) = self.part_defs.get(part as usize) else { continue };
             if let Some(s) = part_picture(assets, def.shelf_pic, &pal) {
-                draw_clipped(scr, &s, vec2(r.x, r.y), SHELF_LEFT, SHELF_RIGHT);
+                scr.draw_clipped(&s, vec2(r.x, r.y), Rect::new(SHELF_LEFT, 0.0, SHELF_RIGHT - SHELF_LEFT, 200.0));
             }
         }
         // the vehicle

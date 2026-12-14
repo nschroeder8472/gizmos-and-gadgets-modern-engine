@@ -647,7 +647,9 @@ tables are read from the player's `ssg.exe`.
 - **Pictures:** these groups store their pictures as `P` sub-records with raw (version 0)
   LPX data, whose key colour marks the background. The frame lister and the decoder
   handle both.
-- **Differences:** the ball is not clipped as it drops into a hole.
+- **Into the hole:** on the last flight step the ball is drawn only inside a clip of left
+  edge DS:0x3044[d], top 0x11 and bottom edge DS:0x3054[d] (`3797:0c33`; both tables are
+  indexed by the distance, so they run past their 8 entries), so it sinks into the hole.
 - **Tests:** every puzzle has a solving setting; shot paths; tool script parsing.
 
 ### Magnet puzzle in the engine

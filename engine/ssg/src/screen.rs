@@ -52,6 +52,24 @@ impl Screen {
         self.draw_ex(s, at, tint, false);
     }
 
+    /// Draws the part of a sprite inside `clip` (logical coordinates), as the original's
+    /// clip rectangle (DS:0x1e4-0x1ea) does.
+    pub fn draw_clipped(&self, s: &Sprite, at: Vec2, clip: Rect) {
+        let (l, r) = (at.x.max(clip.x), (at.x + s.logical.x).min(clip.x + clip.w));
+        let (t, b) = (at.y.max(clip.y), (at.y + s.logical.y).min(clip.y + clip.h));
+        if r <= l || b <= t {
+            return;
+        }
+        let k = vec2(s.texture.width() / s.logical.x, s.texture.height() / s.logical.y);
+        let src = Rect::new((l - at.x) * k.x, (t - at.y) * k.y, (r - l) * k.x, (b - t) * k.y);
+        let p = self.to_window(vec2(l, t));
+        draw_texture_ex(&s.texture, p.x, p.y, WHITE, DrawTextureParams {
+            dest_size: Some(vec2(r - l, b - t) * self.scale),
+            source: Some(src),
+            ..Default::default()
+        });
+    }
+
     /// Draws a sprite, optionally mirrored left-to-right.
     pub fn draw_ex(&self, s: &Sprite, at: Vec2, tint: Color, flip_x: bool) {
         let dest = s.logical * self.scale;

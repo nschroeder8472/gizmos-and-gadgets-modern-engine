@@ -143,6 +143,14 @@ impl PuzzleUi {
         }
     }
 
+    pub fn draw_frame_clipped(&self, assets: &mut Assets, scr: &Screen, group: u16, frame: i16, at: Vec2, clip: Rect) {
+        if let Some(pic) = Self::frame(assets, group, frame) {
+            if let Some(s) = assets.sprite(pic, &self.palette) {
+                scr.draw_clipped(&s, at, clip);
+            }
+        }
+    }
+
     pub fn draw_pic(&self, assets: &mut Assets, scr: &Screen, id: u16, at: Vec2) {
         if let Some(s) = assets.sprite(PicRef::top(id), &self.palette) {
             scr.draw(&s, at);

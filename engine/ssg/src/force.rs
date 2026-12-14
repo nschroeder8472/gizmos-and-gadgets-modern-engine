@@ -139,6 +139,10 @@ pub struct Tables {
     flight_x: Vec<Vec<i16>>,
     flight_y: [Vec<Vec<i16>>; 3],
     hole_at: [Vec2; 8],
+    /// The clip on the last flight step, per distance 4-12 (`3797:0c33`): left edge
+    /// DS:0x3044[d] and bottom edge DS:0x3054[d] (both tables read past their 8 entries,
+    /// as the original does), top 0x11.
+    hole_clip: Vec<Rect>,
     incline_at: [Vec2; 6],
     pub puzzles: Vec<Puzzle>,
 }
@@ -169,6 +173,12 @@ impl Tables {
             flight_x: flight(0x3110)?,
             flight_y: [flight(0x3134)?, flight(0x31e6)?, flight(0x3290)?],
             hole_at: std::array::from_fn(|i| vec2(hx[i] as f32, hy[i] as f32)),
+            hole_clip: (4..=12u16)
+                .map(|d| {
+                    let (left, bottom) = (ds(0x3044 + 2 * d)? as f32, ds(0x3054 + 2 * d)? as f32);
+                    Some(Rect::new(left, 17.0, 320.0 - left, bottom + 1.0 - 17.0))
+                })
+                .collect::<Option<Vec<_>>>()?,
             incline_at: std::array::from_fn(|i| vec2(ix[i] as f32, iy[i] as f32)),
             puzzles,
         })
@@ -250,6 +260,8 @@ struct Step {
     at: Vec2,
     frame: i16,
     ticks: f64,
+    /// Drawn only inside this (the ball dropping into a hole).
+    clip: Option<Rect>,
 }
 
 /// `3797:0c33`: the ball's path for a shot.
@@ -259,18 +271,19 @@ fn shot_path(t: &Tables, s: &Setup, d: i16) -> Vec<Step> {
     if d < 4 {
         let up: Vec<usize> = (0..=d.max(0) as usize).collect();
         for &i in up.iter().chain(up.iter().rev()) {
-            path.push(Step { at: vec2(t.climb_x[i] as f32, t.climb_y[g][i] as f32), frame: 0, ticks: (i * 4 + 10) as f64 });
+            path.push(Step { at: vec2(t.climb_x[i] as f32, t.climb_y[g][i] as f32), frame: 0, ticks: (i * 4 + 10) as f64, clip: None });
         }
-        path.push(Step { at: BALL_START, frame: 0, ticks: 0.0 });
+        path.push(Step { at: BALL_START, frame: 0, ticks: 0.0, clip: None });
         return path;
     }
     for i in [1, 3] {
-        path.push(Step { at: vec2(t.climb_x[i] as f32, t.climb_y[0][i] as f32), frame: 0, ticks: 10.0 });
+        path.push(Step { at: vec2(t.climb_x[i] as f32, t.climb_y[0][i] as f32), frame: 0, ticks: 10.0, clip: None });
     }
     let k = (d - 4) as usize;
     let (xs, ys) = (&t.flight_x[k], &t.flight_y[g][k]);
     for i in 0..xs.len() {
-        path.push(Step { at: vec2(xs[i] as f32, ys[i] as f32), frame: FLIGHT_FRAMES[i.min(8)], ticks: 15.0 });
+        let clip = (i + 1 == xs.len()).then(|| t.hole_clip[k]);
+        path.push(Step { at: vec2(xs[i] as f32, ys[i] as f32), frame: FLIGHT_FRAMES[i.min(8)], ticks: 15.0, clip });
     }
     path
 }
@@ -290,7 +303,7 @@ fn tool_script(data: &[u8]) -> Vec<Step> {
                 i += 5;
             }
             0x7ffe => {
-                out.push(Step { at, frame, ticks: 0x12 as f64 });
+                out.push(Step { at, frame, ticks: 0x12 as f64, clip: None });
                 i += 1;
             }
             _ => break,
@@ -315,6 +328,7 @@ pub struct ForceScreen {
     pulling: Option<f32>,
     lever: bool,
     ball_at: Option<(Vec2, i16)>,
+    ball_clip: Option<Rect>,
     busy: Option<Busy>,
     clock: f64,
     hole_clock: f64,
@@ -343,6 +357,7 @@ impl ForceScreen {
             pulling: None,
             lever: false,
             ball_at: None,
+            ball_clip: None,
             busy: None,
             clock: 0.0,
             hole_clock: 0.0,
@@ -392,6 +407,7 @@ impl ForceScreen {
             if self.puzzle.balls[b] && BALL_REGIONS[b].contains(p) {
                 self.setup.ball = Some(b);
                 self.ball_at = Some((BALL_START, 0));
+                self.ball_clip = None;
                 self.ui.play(0, 3);
                 return;
             }
@@ -432,6 +448,7 @@ impl ForceScreen {
             self.ui.play(1, 3);
             if self.setup.ball.is_some() {
                 self.ball_at = Some((BALL_START, 0));
+                self.ball_clip = None;
             }
             return;
         }
@@ -562,6 +579,7 @@ impl ForceScreen {
                         return;
                     };
                     self.ball_at = Some((step.at, step.frame));
+                    self.ball_clip = step.clip;
                     if self.clock < step.ticks * TICK {
                         return;
                     }
@@ -627,7 +645,10 @@ impl ForceScreen {
             }
         }
         if let (Some(b), Some((at, frame))) = (self.setup.ball, self.ball_at) {
-            self.ui.draw_frame(assets, scr, BALLS[b], frame, at);
+            match self.ball_clip {
+                Some(clip) => self.ui.draw_frame_clipped(assets, scr, BALLS[b], frame, at, clip),
+                None => self.ui.draw_frame(assets, scr, BALLS[b], frame, at),
+            }
         }
         self.ui.draw_frame(assets, scr, PLUNGER, self.force, PLUNGER_AT);
         let w = self.ui.frame_size(assets, DIGITS, self.force).map(|s| s.x).unwrap_or(4.0);
