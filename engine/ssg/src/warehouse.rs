@@ -16,13 +16,13 @@ use std::rc::Rc;
 
 use macroquad::prelude::*;
 use tlc::{
-    area::Room,
+    area::{CollRef, Rect16, Room},
     Area, Eseq, Palette, ResourceId,
 };
 
 use crate::anim::{Rng, FRAME_SECONDS};
 use crate::assets::{Assets, PicRef};
-use crate::player::{st, Event, Input, Player};
+use crate::player::{st, Event, Input, Player, IMPATIENT_FRAMES};
 use crate::screen::Screen;
 use crate::sound::WarehouseMusic;
 
@@ -37,7 +37,8 @@ pub use crate::exe::AREA_COUNT;
 
 const FLOOR_TOP: i32 = 9;
 
-/// Room object collision flags (Win32 notes).
+/// Room object collision flags (Win32 notes); the player's state tables test them all.
+#[allow(dead_code)]
 mod coll {
     pub const HOLE: u16 = 0x1;
     pub const HOLE_TO_ROOM: u16 = 0x2;
@@ -48,36 +49,13 @@ mod coll {
     pub const PIPE: u16 = 0x40;
     pub const VENT: u16 = 0x80;
     pub const TRAMPOLINE: u16 = 0x100;
-    /// Paddles that fling a player moving right (0x200) or left (0x400).
+    /// Paddles: the low end lies to the right (0x200) or to the left (0x400).
     pub const PADDLE_R: u16 = 0x200;
     pub const PADDLE_L: u16 = 0x400;
+    /// Set for the player over a package (not an object flag).
+    pub const PACKAGE: u16 = 0x800;
 }
 
-/// The paddle rules of the player's state tables (DS:0x127e: per state, entries of keys,
-/// collision flags, the bits of each to ignore, and the next state; `18f5:029b` takes the
-/// first that matches the keys and the flags `1adb:03b0` collected). Walking or running
-/// towards a paddle's low end (left onto 0x400, right onto 0x200): running flings the
-/// player up a floor, walking only hops; standing on one hops; landing from a jump on one
-/// flings when it tips the way the player faces. Other combinations have no entry.
-fn paddle_state(state: usize, flags: u16, input: Input) -> Option<usize> {
-    let left_paddle = flags & coll::PADDLE_L != 0;
-    let keys_only = |dir: bool| dir && !input.up && !input.down && !input.jump && !input.throw;
-    match state {
-        st::WALK_L | st::RUN_L if left_paddle && keys_only(input.left && !input.right) => {
-            Some(if input.run { st::PADDLE_UP_L } else { st::PADDLE_HOP_L })
-        }
-        st::WALK_R | st::RUN_R if !left_paddle && keys_only(input.right && !input.left) => {
-            Some(if input.run { st::PADDLE_UP_R } else { st::PADDLE_HOP_R })
-        }
-        st::FACE_L | st::FACE_R => Some(if left_paddle { st::PADDLE_HOP_L } else { st::PADDLE_HOP_R }),
-        st::LAND_L => Some(if left_paddle { st::PADDLE_LAND_UP_L } else { st::PADDLE_LAND_HOP_L }),
-        st::LAND_R => Some(if left_paddle { st::PADDLE_LAND_HOP_R } else { st::PADDLE_LAND_UP_R }),
-        _ => None,
-    }
-}
-
-/// How far from a puzzle door's centre Up still enters it.
-const DOOR_REACH: i32 = 8;
 
 /// Half the width of the player's collision box.
 const HALF_BODY: i32 = 4;
@@ -148,21 +126,22 @@ struct ObjectAnim {
 const TUBE_STATION: usize = 0;
 
 /// Jump states that land on a trampoline listed in the room's jump tables.
-fn onto_trampoline(state: usize) -> Option<usize> {
-    match state {
-        st::JUMP_L => Some(st::JUMP_L_ONTO),
-        st::JUMP_L_FAR => Some(st::JUMP_L_FAR_ONTO),
-        st::JUMP_R => Some(st::JUMP_R_ONTO),
-        st::JUMP_R_FAR => Some(st::JUMP_R_FAR_ONTO),
-        _ => None,
-    }
-}
 
 /// Whether the player's centre passed over `x..x + w` while moving from `from` to `to`.
 fn crossed(from: i32, to: i32, x: i16, w: i16) -> bool {
     let (lo, hi) = (from.min(to), from.max(to));
     let (a, b) = (x as i32 + 1, (x + w) as i32 - 1);
     lo <= b && hi >= a
+}
+
+/// What the player touches this frame (`1adb:03b0`).
+#[derive(Clone, Copy, Debug, Default)]
+struct Touch {
+    flags: u16,
+    /// The object hit: a door, hole, vent, trampoline or paddle.
+    object: Option<CollRef>,
+    /// The package under the player: (x, floor).
+    package: Option<(i32, i32)>,
 }
 
 pub struct Warehouse {
@@ -242,6 +221,10 @@ pub struct Warehouse {
     banana_packages: usize,
     /// Package the player is picking up.
     picking: Option<(i32, i32)>,
+    /// The player's state tables (DS:0x127e).
+    state_table: Rc<crate::player_table::StateTable>,
+    /// Game frames without a key held (the idle key comes once, `198d:02b8`).
+    key_idle: u32,
     /// DS:0x459c and 0x47e0: per building, the level left in progress.
     pub levels: [Option<crate::save::LevelState>; 3],
     /// The kept state this level was resumed from (for the words the engine does not model).
@@ -406,6 +389,8 @@ impl Warehouse {
             player_name: String::new(),
             banana_packages: 0,
             picking: None,
+            state_table: Rc::new(crate::player_table::StateTable::load(&assets.exe)),
+            key_idle: 0,
             levels: Default::default(),
             resumed: None,
             level,
@@ -1010,56 +995,154 @@ impl Warehouse {
         }
     }
 
+    /// `1adb:03b0`: what the player's frame touches on its floor: a package (0x800), then
+    /// the first object of the floor's collision list it overlaps.
+    fn player_touches(&self, room: &Room, p: &Player) -> Touch {
+        let mut t = Touch::default();
+        let (px, pw) = (p.x, p.width());
+        let overlaps = |x: i16, w: i16| (x as i32) < px + pw && px < (x + w) as i32;
+        if let Some(k) = self.packages.get(self.room).and_then(|l| l.iter().find(|k| k.floor == p.floor && k.x < px + pw && px < k.x + k.w)) {
+            t.flags |= coll::PACKAGE;
+            t.package = Some((k.x, k.floor));
+        }
+        let list = room.collisions.get(p.floor.max(0) as usize).map(Vec::as_slice).unwrap_or(&[]);
+        for &c in list {
+            let (flags, r) = match c {
+                CollRef::Static(i) => room.statics.get(i).map(|o| (o.coll_flags, o.coll)),
+                CollRef::Animated(i) => room.animated.get(i).map(|o| (o.coll_flags, o.coll)),
+            }
+            .unwrap_or((0, Rect16 { x: 0, y: 0, w: 0, h: 0 }));
+            if !overlaps(r.x, r.w) {
+                continue;
+            }
+            t.flags |= flags;
+            if flags & (0x4c | 0x30 | 0x780 | coll::HOLE_TO_ROOM) != 0 {
+                t.object = Some(c);
+                return t;
+            }
+            if flags & coll::HOLE != 0 {
+                t.object = Some(c);
+                // a hole reaching out only ahead of the player hides the rest
+                let sticks_left = (r.x as i32) < px;
+                let sticks_right = px + pw < (r.x + r.w) as i32;
+                let dir = p.script.states.get(p.state).map(|s| s.direction).unwrap_or(0);
+                if (sticks_right && !sticks_left && dir == -1) || (sticks_left && !sticks_right && dir == 1) {
+                    t.flags &= coll::HOLE;
+                }
+                return t;
+            }
+        }
+        t
+    }
+
+    /// The keys as the original reads them (`198d:02b8`); the jump key is up with the
+    /// direction faced.
+    fn player_keys(&mut self, p: &Player, input: Input) -> u16 {
+        use crate::player_table::key;
+        let mut k = 0;
+        for (on, bit) in [(input.left, key::LEFT), (input.right, key::RIGHT), (input.up || input.jump, key::UP), (input.down, key::DOWN), (input.run, key::RUN), (input.throw, key::THROW)] {
+            if on {
+                k |= bit;
+            }
+        }
+        if input.jump && !input.left && !input.right {
+            // even states from 2 on face left
+            k |= if p.state >= 2 && p.state % 2 == 0 { key::LEFT } else { key::RIGHT };
+        }
+        if k == 0 {
+            self.key_idle += 1;
+            if self.key_idle == IMPATIENT_FRAMES {
+                k = key::IDLE;
+            }
+        } else {
+            self.key_idle = 0;
+        }
+        k
+    }
+
+    /// Enters the state the table chose, with what it needs from the objects touched.
+    fn player_enter(&mut self, room: &Room, kind: ViewKind, p: &mut Player, next: usize, t: &Touch) {
+        let object = |c: Option<CollRef>| match c {
+            Some(CollRef::Static(i)) => room.statics.get(i).map(|o| (i, o.coll, o.target)),
+            Some(CollRef::Animated(i)) => room.animated.get(i).map(|o| (i, o.coll, 0)),
+            None => None,
+        };
+        match next {
+            st::INTO_OPEN_DOOR | st::INTO_CLOSED_DOOR => {
+                if let Some((door, r, _)) = object(t.object) {
+                    p.x = r.x as i32 + r.w as i32 / 2 - p.width() / 2;
+                    self.pending = Some(Pending::Puzzle { open: next == st::INTO_OPEN_DOOR, door });
+                }
+            }
+            st::PIPE_UP => self.pending = Some(Pending::Pipe),
+            st::PICK_UP_L | st::PICK_UP_R => self.picking = t.package,
+            st::DOOR_L | st::DOOR_R => {
+                if let Some((_, _, target)) = object(t.object) {
+                    self.pending = Some(Pending::Door { room: (target & 0xf) as usize, through_left: next == st::DOOR_L });
+                }
+            }
+            st::FALL_L | st::FALL_R | st::FALL_OUT_L | st::FALL_OUT_R => {
+                if let Some((_, r, target)) = object(t.object) {
+                    p.hole_cx = Some(r.x as i32 + r.w as i32 / 2);
+                    if matches!(next, st::FALL_OUT_L | st::FALL_OUT_R) {
+                        self.pending = Some(Pending::Hole { room: (target & 0xf) as usize });
+                    }
+                }
+            }
+            st::VENT_L..=67 => {
+                if let Some((i, r, _)) = object(t.object).filter(|_| matches!(t.object, Some(CollRef::Animated(_)))) {
+                    p.object_x = Some(r.x as i32);
+                    self.using = Some(i);
+                }
+            }
+            _ => {}
+        }
+        let _ = kind;
+        p.set(next);
+    }
+
+    /// `18f5:029b`: a jump started over a room's jump-table spot becomes another jump
+    /// (onto a trampoline): entries (state, x, new state, width, animated object).
+    fn jump_spot(room: &Room, p: &Player, next: usize) -> Option<(usize, usize)> {
+        let table = match next {
+            12..=15 => &room.left_jumps,
+            16 | 17 => &room.right_jumps,
+            _ => return None,
+        };
+        let j = table.iter().find(|j| {
+            j.level as i32 == p.floor && j.a as usize == next && p.x < (j.b + j.d) as i32 && (j.b as i32) < p.x + p.width()
+        })?;
+        Some((j.c.max(0) as usize, j.e.max(0) as usize))
+    }
+
     fn player_frame(&mut self, assets: &mut Assets, room: &Room, kind: ViewKind, p: &mut Player, input: Input) {
-        let floor = p.floor;
-        let cx = p.center_x();
-        if p.is_standing() && input.up {
-            if let Some(door) = room.statics.iter().position(|s| {
-                s.coll_flags & (coll::OPEN_DOOR | coll::CLOSED_DOOR) != 0
-                    && kind.floor_of_rect(s.coll.y) == floor
-                    && (cx - (s.coll.x as i32 + s.coll.w as i32 / 2)).abs() <= DOOR_REACH
-            }) {
-                let d = &room.statics[door];
-                let open = d.coll_flags & coll::OPEN_DOOR != 0;
-                p.x = d.coll.x as i32 + d.coll.w as i32 / 2 - p.width() / 2;
-                p.set(if open { st::INTO_OPEN_DOOR } else { st::INTO_CLOSED_DOOR });
-                self.pending = Some(Pending::Puzzle { open, door });
-            } else if room.statics.iter().any(|s| {
-                s.coll_flags & coll::PIPE != 0
-                    && kind.floor_of_rect(s.coll.y) == floor
-                    && cx >= s.coll.x as i32
-                    && cx < (s.coll.x + s.coll.w) as i32 + DOOR_REACH
-            }) {
-                p.set(st::PIPE_UP);
-                self.pending = Some(Pending::Pipe);
-            }
-        }
-        if p.is_standing() && input.down {
-            let cx = p.center_x();
-            if let Some(pk) = self.packages[self.room].iter().find(|k| k.floor == floor && cx >= k.x - 3 && cx <= k.x + k.w + 3) {
-                self.picking = Some((pk.x, pk.floor));
-                p.set(if p.facing_left() { st::PICK_UP_L } else { st::PICK_UP_R });
-            }
-        }
         let mut input = input;
         input.throw &= self.bananas_left > 0;
-        p.control(input);
-
-        // A jump started from the right spot lands on a trampoline (room jump tables).
-        if p.is_jumping() && p.just_started() {
-            let table = if p.facing_left() { &room.left_jumps } else { &room.right_jumps };
-            if let Some(j) = table.iter().find(|j| {
-                j.level as i32 == floor && j.a as usize == p.state && p.x >= j.b as i32 && p.x < (j.b + j.c) as i32
-            }) {
-                if let (Some(onto), Some(t)) = (onto_trampoline(p.state), room.animated.get(j.e.max(0) as usize)) {
-                    p.set(onto);
-                    p.object_x = Some(t.coll.x as i32);
-                    self.using = Some(j.e as usize);
+        let touch = self.player_touches(room, p);
+        let keys = self.player_keys(p, input);
+        if keys != 0 && std::env::var_os("SSG_TRACE_KEYS").is_some() {
+            eprintln!("keys {keys:#x} flags {:#x} state {} -> {:?}", touch.flags, p.state, self.state_table.lookup(p.state, keys, touch.flags));
+        }
+        if let Some(next) = self.state_table.lookup(p.state, keys, touch.flags) {
+            let mut state = next.state;
+            let mut spot = None;
+            if let Some((to, obj)) = Self::jump_spot(room, p, state) {
+                state = to;
+                spot = Some(obj);
+            }
+            if state != p.state {
+                let wait = p.wait;
+                self.player_enter(room, kind, p, state, &touch);
+                if let Some(t) = spot.and_then(|i| room.animated.get(i).map(|a| (i, a))) {
+                    p.object_x = Some(t.1.coll.x as i32);
+                    self.using = Some(t.0);
+                }
+                if next.keep_step {
+                    p.wait = wait;
                 }
             }
         }
 
-        let before = p.center_x();
         p.hole_below = p.hole_cx.is_some_and(|hx| {
             room.statics.iter().any(|s| {
                 s.coll_flags & coll::HOLE != 0 && kind.floor_of_rect(s.coll.y) == p.floor && crossed(hx, hx, s.coll.x, s.coll.w)
@@ -1089,70 +1172,11 @@ impl Warehouse {
                         && cx + HALF_BODY > a.coll.x as i32
                         && cx - HALF_BODY < (a.coll.x + a.coll.w) as i32
                 }));
+            // the original holds the player at the wall in the same state
             if blocked && p.last_dx != 0 {
                 p.x -= p.last_dx;
-                if p.is_walking() {
-                    p.set(if p.facing_left() { st::FACE_L } else { st::FACE_R });
-                }
             }
         }
-        let cx = p.center_x();
-        if p.is_walking() {
-            let left = p.facing_left();
-            let want = if left { coll::DOOR_LEFT } else { coll::DOOR_RIGHT };
-            if let Some(d) = room.statics.iter().find(|s| {
-                s.coll_flags & want != 0
-                    && on_floor(s.coll.y)
-                    && if left { cx - HALF_BODY < (s.coll.x + s.coll.w) as i32 } else { cx + HALF_BODY > s.coll.x as i32 }
-            }) {
-                p.set(if left { st::DOOR_L } else { st::DOOR_R });
-                self.pending = Some(Pending::Door { room: (d.target & 0xf) as usize, through_left: left });
-            }
-        }
-        if p.is_walking() || p.is_standing() || matches!(p.state, st::STOP_L | st::STOP_R) {
-            let left = p.facing_left();
-            if let Some(h) = room.statics.iter().find(|s| {
-                s.coll_flags & (coll::HOLE | coll::HOLE_TO_ROOM) != 0 && on_floor(s.coll.y) && crossed(before, cx, s.coll.x, s.coll.w)
-            }) {
-                p.hole_cx = Some(h.coll.x as i32 + h.coll.w as i32 / 2);
-                if h.coll_flags & coll::HOLE_TO_ROOM != 0 && kind == ViewKind::Large {
-                    p.set(if left { st::FALL_OUT_L } else { st::FALL_OUT_R });
-                    self.pending = Some(Pending::Hole { room: (h.target & 0xf) as usize });
-                } else {
-                    p.set(if left { st::FALL_L } else { st::FALL_R });
-                }
-            } else if let Some((i, v)) = room.animated.iter().enumerate().find(|(_, a)| {
-                a.coll_flags & coll::VENT != 0 && on_floor(a.coll.y) && crossed(before, cx, a.coll.x, a.coll.w)
-            }) {
-                p.object_x = Some(v.coll.x as i32);
-                self.using = Some(i);
-                p.set(if left { st::VENT_L } else { st::VENT_R });
-            }
-        }
-        let cx = p.center_x();
-        let touching = |a: &&tlc::area::AnimatedObject| {
-            on_floor(a.coll.y) && cx + HALF_BODY > a.coll.x as i32 && cx - HALF_BODY < (a.coll.x + a.coll.w) as i32
-        };
-        if let Some((i, a)) = room
-            .animated
-            .iter()
-            .enumerate()
-            .find(|(_, a)| a.coll_flags & (coll::PADDLE_L | coll::PADDLE_R) != 0 && touching(a))
-        {
-            if let Some(next) = paddle_state(p.state, a.coll_flags, input) {
-                p.object_x = Some(a.coll.x as i32);
-                self.using = Some(i);
-                p.set(next);
-            }
-        } else if p.state == st::LAND_L {
-            // state 20's entry for a trampoline (0x100) under the landing
-            if let Some((i, a)) = room.animated.iter().enumerate().find(|(_, a)| a.coll_flags & coll::TRAMPOLINE != 0 && touching(a)) {
-                p.object_x = Some(a.coll.x as i32);
-                self.using = Some(i);
-                p.set(st::TRAMPOLINE_LAND_L);
-            }
-        }
-
         for event in std::mem::take(&mut p.events) {
             match event {
                 Event::AnimateObject => {
@@ -1617,24 +1641,3 @@ fn chimp_collide(c: &mut Chimp, room: &Room, kind: ViewKind, before: i32) {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn paddles_follow_the_state_tables() {
-        let left_run = Input { left: true, run: true, ..Default::default() };
-        let left = Input { left: true, ..Default::default() };
-        let right_run = Input { right: true, run: true, ..Default::default() };
-        // running left onto a left paddle flings, walking hops, the other paddle does nothing
-        assert_eq!(paddle_state(st::RUN_L, coll::PADDLE_L, left_run), Some(st::PADDLE_UP_L));
-        assert_eq!(paddle_state(st::WALK_L, coll::PADDLE_L, left), Some(st::PADDLE_HOP_L));
-        assert_eq!(paddle_state(st::RUN_L, coll::PADDLE_R, left_run), None);
-        assert_eq!(paddle_state(st::RUN_R, coll::PADDLE_R, right_run), Some(st::PADDLE_UP_R));
-        // standing hops either way; landing flings when the paddle tips the way the player faces
-        assert_eq!(paddle_state(st::FACE_R, coll::PADDLE_L, Input::default()), Some(st::PADDLE_HOP_L));
-        assert_eq!(paddle_state(st::LAND_L, coll::PADDLE_L, Input::default()), Some(st::PADDLE_LAND_UP_L));
-        assert_eq!(paddle_state(st::LAND_R, coll::PADDLE_L, Input::default()), Some(st::PADDLE_LAND_HOP_R));
-        assert_eq!(paddle_state(st::LAND_R, coll::PADDLE_R, Input::default()), Some(st::PADDLE_LAND_UP_R));
-    }
-}

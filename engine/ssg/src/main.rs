@@ -43,6 +43,7 @@ mod intro;
 mod jigsaw;
 mod magnet;
 mod player;
+mod player_table;
 mod players;
 mod puzzle_screen;
 mod puzzle_ui;

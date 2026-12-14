@@ -147,3 +147,34 @@ fn paddles_in_the_maps() {
     assert_eq!(paddles, [(0x200, 21, 201), (0x400, 22, 99), (0x400, 22, 163), (0x400, 22, 228), (0x200, 21, 249)]);
     assert!(a.rooms[3].animated.iter().all(|o| o.sprite.0 == 0x346 && !o.looped));
 }
+
+#[test]
+fn collision_lists_name_objects_on_their_floor() {
+    let game = root().join("super-solvers-gizmos-gadgets");
+    if !game.exists() {
+        eprintln!("game files missing; skipped");
+        return;
+    }
+    let set = ResourceSet::open_dir(&game, "gizmo").unwrap();
+    let (mut n, mut bad) = (0, Vec::new());
+    for id in 0x347..=0x34f {
+        let a = tlc::Area::parse(&set.get(tlc::ResourceId(id)).unwrap().data).unwrap();
+        for (r, room) in a.rooms.iter().enumerate() {
+            for (level, list) in room.collisions.iter().enumerate() {
+                for &c in list {
+                    n += 1;
+                    let (flags, y) = match c {
+                        tlc::area::CollRef::Static(i) => room.statics.get(i).map(|o| (o.coll_flags, o.coll.y)),
+                        tlc::area::CollRef::Animated(i) => room.animated.get(i).map(|o| (o.coll_flags, o.coll.y)),
+                    }
+                    .unwrap_or((0, -1));
+                    if flags == 0 || y < 0 {
+                        bad.push((id, r, level, c, flags, y));
+                    }
+                }
+            }
+        }
+    }
+    eprintln!("{n} entries; bad: {bad:?}");
+    assert!(n > 100 && bad.is_empty());
+}

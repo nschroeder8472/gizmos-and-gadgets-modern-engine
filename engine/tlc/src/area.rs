@@ -10,8 +10,8 @@
 //!   0x120-byte header (words): 0 flags (bit 0 = obverse/front view),
 //!     1..=4 static object counts (4 layers), 5..=8 animated object counts (4 layers),
 //!     9..=14 obstacle counts (6 floor levels), 0x1b..=0x20 left jumps, 0x2d..=0x32 right jumps,
-//!     0x58..=0x5d collision counts per level, 0x5e..=0x63 their start indices,
-//!     0x64.. 50 collision entries
+//!     0x52..=0x57 collision counts per level, 0x58..=0x5d their start indices,
+//!     0x5e.. 50 collision entries
 //!   static objects, layers 3, 2, 1, 0: 16 words each
 //!   animated objects, layers 0..=3: 36 words each
 //!   obstacles, left jumps, right jumps: 5 words each, grouped by level
@@ -80,9 +80,21 @@ pub struct LevelRecord {
     pub e: i16,
 }
 
+/// An entry of a floor's collision list: the object the player is tested against.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CollRef {
+    /// Index into `Room::statics`.
+    Static(usize),
+    /// Index into `Room::animated`.
+    Animated(usize),
+}
+
 #[derive(Clone, Debug)]
 pub struct Room {
     pub flags: u16,
+    /// Per floor level (0..6), the objects tested for collisions, in the order the
+    /// original tests them (`1adb:03b0` stops at the first one hit).
+    pub collisions: Vec<Vec<CollRef>>,
     pub statics: Vec<StaticObject>,
     pub animated: Vec<AnimatedObject>,
     pub obstacles: Vec<LevelRecord>,
@@ -165,7 +177,32 @@ impl Area {
                 }
             }
             let [obstacles, left_jumps, right_jumps] = lists;
-            rooms.push(Room { flags, statics, animated, obstacles, left_jumps, right_jumps });
+            // entries: bit 15 unused, bit 14 animated, bits 0-1 the layer, the rest the
+            // index within the layer
+            let static_counts = (0..4).map(|l| hw(1 + l)).collect::<Result<Vec<_>, _>>()?;
+            let animated_counts = (0..4).map(|l| hw(5 + l)).collect::<Result<Vec<_>, _>>()?;
+            let mut collisions = Vec::with_capacity(6);
+            for level in 0..6 {
+                let (count, start) = (hw(0x52 + level)?.max(0) as usize, hw(0x58 + level)?.max(0) as usize);
+                let mut list = Vec::new();
+                for i in start..(start + count).min(50) {
+                    let e = hw(0x5e + i)? as u16;
+                    if e & 0x8000 != 0 {
+                        continue;
+                    }
+                    let (layer, index) = ((e & 3) as usize, ((e & 0x3fff) >> 2) as usize);
+                    let r = if e & 0x4000 != 0 {
+                        let before: i16 = animated_counts[..layer].iter().sum();
+                        CollRef::Animated(before as usize + index)
+                    } else {
+                        let before: i16 = static_counts[layer + 1..].iter().sum();
+                        CollRef::Static(before as usize + index)
+                    };
+                    list.push(r);
+                }
+                collisions.push(list);
+            }
+            rooms.push(Room { flags, collisions, statics, animated, obstacles, left_jumps, right_jumps });
         }
         if o != d.len() {
             return Err(Error::Corrupt("area: size mismatch"));

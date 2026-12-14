@@ -1,15 +1,15 @@
 //! Warehouse entities: `Player` runs an entity script (tlc::Eseq) for the player, the
 //! chimps and the bananas; for the player it also picks script states from the keys.
 //!
-//! The scripts come from the game data. The choice of state for each key (below, in
-//! `Player::control`) is not decoded from the executable yet: it follows the Win32 state
-//! list in ArcaneNibble's notes and is an approximation of the original.
+//! The scripts come from the game data. The player's next state for the keys and what it
+//! touches comes from the original's state tables (`player_table.rs`).
 
 use std::rc::Rc;
 
 use tlc::eseq::{cmd, EOp, Eseq};
 
 /// Script state numbers, the same in the three-floor and six-floor scripts.
+#[allow(dead_code)]
 pub mod st {
     pub const FORWARD: usize = 0;
     pub const IMPATIENT: usize = 1;
@@ -82,7 +82,7 @@ pub mod st {
 }
 
 /// Game frames standing still before the impatient animation (about 8 seconds).
-const IMPATIENT_FRAMES: u32 = 8 * 36;
+pub const IMPATIENT_FRAMES: u32 = 8 * 36;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Input {
@@ -117,7 +117,7 @@ pub struct Player {
     pub y: i32,
     pub state: usize,
     pc: usize,
-    wait: i32,
+    pub wait: i32,
     /// Current frame: index into the sprite group, drawing offset below `y`, mirrored.
     pub frame: Option<(usize, i32, bool)>,
     pub hidden: bool,
@@ -214,79 +214,6 @@ impl Player {
     /// States where the player stands on the floor and keys are read.
     pub fn is_standing(&self) -> bool {
         matches!(self.state, st::FORWARD | st::IMPATIENT | st::FACE_L | st::FACE_R | st::LAND_L | st::LAND_R)
-    }
-
-    /// Picks the next state from the keys, as far as the current state allows.
-    pub fn control(&mut self, k: Input) {
-        let left = self.facing_left();
-        match self.state {
-            st::FORWARD | st::IMPATIENT | st::FACE_L | st::FACE_R | st::LAND_L | st::LAND_R => {
-                let facing_right = matches!(self.state, st::FACE_R | st::LAND_R);
-                let facing_left = matches!(self.state, st::FACE_L | st::LAND_L);
-                if k.throw && self.state != st::FORWARD && self.state != st::IMPATIENT {
-                    self.set(match (left, k.run) {
-                        (true, false) => st::THROW_L,
-                        (true, true) => st::THROW_L_FAR,
-                        (false, false) => st::THROW_R,
-                        (false, true) => st::THROW_R_FAR,
-                    });
-                } else if k.jump {
-                    self.set(match (left || (k.left && !facing_right), k.run) {
-                        (true, false) => st::JUMP_L,
-                        (true, true) => st::JUMP_L_FAR,
-                        (false, false) => st::JUMP_R,
-                        (false, true) => st::JUMP_R_FAR,
-                    });
-                } else if k.left {
-                    self.set(if facing_right { st::TURN_TO_L } else if k.run { st::RUN_L } else { st::WALK_L });
-                } else if k.right {
-                    self.set(if facing_left { st::TURN_TO_R } else if k.run { st::RUN_R } else { st::WALK_R });
-                } else if k.down {
-                    self.set(if left { st::CROUCH_L } else { st::CROUCH_R });
-                } else if self.state == st::LAND_L {
-                    self.set(st::FACE_L);
-                } else if self.state == st::LAND_R {
-                    self.set(st::FACE_R);
-                } else if self.state != st::IMPATIENT {
-                    self.idle += 1;
-                    if self.idle > IMPATIENT_FRAMES && self.wait == 0 {
-                        self.set(st::IMPATIENT);
-                    }
-                }
-            }
-            st::WALK_L | st::RUN_L => {
-                let running = self.state == st::RUN_L;
-                if k.throw {
-                    self.set(if running { st::THROW_L_FAR } else { st::THROW_L });
-                } else if k.jump {
-                    self.set(if running { st::JUMP_L_FAR } else { st::JUMP_L });
-                } else if !k.left {
-                    self.set(if k.right { st::TURN_TO_R } else { st::STOP_L });
-                } else if k.run != running {
-                    self.set(if k.run { st::RUN_L } else { st::WALK_L });
-                }
-            }
-            st::WALK_R | st::RUN_R => {
-                let running = self.state == st::RUN_R;
-                if k.throw {
-                    self.set(if running { st::THROW_R_FAR } else { st::THROW_R });
-                } else if k.jump {
-                    self.set(if running { st::JUMP_R_FAR } else { st::JUMP_R });
-                } else if !k.right {
-                    self.set(if k.left { st::TURN_TO_L } else { st::STOP_R });
-                } else if k.run != running {
-                    self.set(if k.run { st::RUN_R } else { st::WALK_R });
-                }
-            }
-            st::CROUCHED_L if !k.down => self.set(st::UNCROUCH_L),
-            st::CROUCHED_R if !k.down => self.set(st::UNCROUCH_R),
-            _ => {}
-        }
-    }
-
-    /// True on the first game frame of a state, before its first step ran.
-    pub fn just_started(&self) -> bool {
-        self.pc == 0 && self.wait == 0
     }
 
     /// Runs the script for one game frame; events go to `self.events`.
@@ -484,12 +411,5 @@ mod tests {
         let mut p = Player::new(Rc::new(Eseq { sizes: vec![(1, 1)], states }), 0, 0, 0);
         p.step();
         assert_eq!(p.events, [Event::Throw { state: 2, dx: 10 }]);
-    }
-
-    #[test]
-    fn releasing_the_key_stops_walking() {
-        let mut p = Player::new(script(), 0, 0, st::WALK_R);
-        p.control(Input::default());
-        assert_eq!(p.state, st::STOP_R);
     }
 }

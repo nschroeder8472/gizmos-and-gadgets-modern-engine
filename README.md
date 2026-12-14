@@ -121,28 +121,42 @@ floor's top. Room objects are matched by their collision flags (holes 0x1/0x2, p
 0x200/0x400), and doors and holes lead to room `target & 0xf`. Animated objects (72 bytes)
 keep their frame sequence from word 19, ended by -1 (loops, vents) or -3 (plays once when
 set off, trampolines and paddles); their collision flags are word 31 and box words 32-35.
-Each six-floor room has jump tables per floor: a jump state started with the player's x in
-a listed range becomes the matching jump-onto-trampoline state (12 to 15, 13 to 14, 16 to
-19, 17 to 18). The second argument of MOVE_DY changes the floor index, so a fall counts
+ The second argument of MOVE_DY changes the floor index, so a fall counts
 as the lower floor before the pixels move. The green pipe leads to the tube station
 (room 0); a new game starts with the player coming down it.
 Some maps keep empty room slots that no door leads to: rooms 2 and 3 of each building's
 first level, room 3 of its second. The engine's room keys and capture start rooms skip them.
 
-Paddles (sprite 0x346, kinds 21 and 22) are tipping floor flaps. The player's state
-tables (DS:0x127e, a list per state of entries `keys, collision flags, key bits ignored,
-flag bits ignored, next state`, ended by -1 -1; `18f5:029b` takes the first entry matching
-the keys and the flags `1adb:03b0` collected from the objects touched) decide what they
-do: running left onto a 0x400 paddle (keys 0x11) is state 60, flung up a floor; walking
-(keys 0x01) is 62, a hop on the same floor; right onto a 0x200 paddle 61 and 63; standing
-on either hops (62 / 63); landing from a jump (states 20 / 21) on one flings (64 / 65)
-when it tips the way the player faces, otherwise hops (66 / 67). Landing facing left by a
-trampoline bounces (58). The scripts align the player to the paddle and set off its
-three-frame animation.
+Each game frame the player's next state comes from the game's state tables (DS:0x127e,
+`18f5:029b`): per state, a list of entries `keys, collision flags, key bits ignored, flag
+bits ignored, next state`, ended by -1 -1. The first entry whose keys and flags match once
+the ignored bits are cleared wins; an entry 0 0 matches anything; bit 15 of the next state
+keeps the script's timing. States in mid-move (8, 9, 10-19, ...) have no list and run
+their script. Key bits: 0x01 left, 0x02 right, 0x04 up, 0x08 down, 0x10 run, 0x20 throw,
+0x40 idle (given once after a while without keys). So a jump is up with a direction
+(up alone enters doors), and pressing down picks up only when facing a side.
+The flags (`1adb:03b0`) are 0x800 for a package under the player's frame, then those of
+the first object of the floor's collision list (map room header words 0x52-0x57 counts,
+0x58-0x5d starts, entries from 0x5e: bit 14 animated, bits 0-1 the layer, the rest >> 2 the
+index in the layer) whose collision box the frame overlaps horizontally. A hole that
+reaches out only ahead of the player keeps just the hole flag.
+A jump the table picks (12-15 with the left list, 16-17 with the right) whose frame
+overlaps a jump-table spot (`state, x, new state, width, animated object`) becomes the
+spot's state, a jump onto that trampoline.
+The engine adds what each state needs from the object touched: the door or hole's target
+room, the hole's centre, the vent, trampoline or paddle for the align and animate commands.
+Walls (the obstacle lists) hold the player back without a state change. Chimps' hits
+(0x1000/0x2000 in the tables) stay with the engine's own chimp code.
 
-Which state each key starts is otherwise not taken from those tables yet; it follows the
-state list in the Win32 notes. Keys: arrows walk, Shift or Ctrl runs, Space jumps, Down crouches,
-Up enters a puzzle door or the green pipe (and leaves the tube station); Ctrl or Enter throws a banana (farther while running).
+Paddles (sprite 0x346, kinds 21 and 22) are tipping floor flaps: running left onto a
+0x400 paddle (keys 0x11) is state 60, flung up a floor; walking (keys 0x01) is 62, a hop on
+the same floor; right onto a 0x200 paddle 61 and 63; standing on either hops (62 / 63);
+landing from a jump (states 20 / 21) on one flings (64 / 65) when it tips the way the
+player faces, otherwise hops (66 / 67). Landing facing left by a trampoline bounces (58).
+
+Keys: arrows walk, Shift runs, Space jumps (up with the direction faced), Down crouches or
+picks up, Up enters a puzzle door or the green pipe (and leaves the tube station); Ctrl or
+Enter throws a banana (farther while running). SSG_TRACE_KEYS=1 prints each lookup.
 
 ## Chimps and bananas
 
