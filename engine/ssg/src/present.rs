@@ -9,7 +9,8 @@
 //!   curves while flat areas and the dithering stay as they are.
 //! - **Sharp**: the original pixels as crisp squares, but every square gets the same size:
 //!   only the window pixel on a boundary between two source pixels is blended (sharp
-//!   bilinear), so text and small sprites keep their single-pixel detail.
+//!   bilinear), so text and small sprites keep their single-pixel detail. `softness`
+//!   (0-1, the [ and ] keys) widens that blend up to plain bilinear filtering.
 //! - **HD**: the upscaled picture pack, drawn straight to the window.
 //! - **Original**: the original pixels, enlarged as hard squares.
 
@@ -58,6 +59,9 @@ impl Mode {
 
 pub struct Presenter {
     pub mode: Mode,
+    /// How far sharp mode's blend at pixel boundaries reaches: 0 one window pixel, 1 the
+    /// whole source pixel (bilinear).
+    pub softness: f32,
     target: RenderTarget,
     material: Option<Material>,
     sharp: Option<Material>,
@@ -82,14 +86,34 @@ impl Presenter {
         let sharp = load_material(
             ShaderSource::Glsl { vertex: VERTEX, fragment: SHARP },
             MaterialParams {
-                uniforms: vec![UniformDesc::new("texel", UniformType::Float2), UniformDesc::new("scale", UniformType::Float1)],
+                uniforms: vec![
+                    UniformDesc::new("texel", UniformType::Float2),
+                    UniformDesc::new("scale", UniformType::Float1),
+                    UniformDesc::new("softness", UniformType::Float1),
+                ],
                 ..Default::default()
             },
         );
         if let Err(e) = &sharp {
             eprintln!("sharp filter unavailable: {e:?}");
         }
-        Presenter { mode, target, material: material.ok(), sharp: sharp.ok(), pending: false }
+        let softness = std::env::var("SSG_SOFTNESS").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0f32).clamp(0.0, 1.0);
+        Presenter { mode, softness, target, material: material.ok(), sharp: sharp.ok(), pending: false }
+    }
+
+    /// The mode for the help line, with the softness in sharp mode.
+    pub fn label(&self) -> String {
+        match self.mode {
+            Mode::Sharp if self.softness > 0.0 => format!("sharp, soft {:.0}%", self.softness * 100.0),
+            m => m.name().to_string(),
+        }
+    }
+
+    /// Changes sharp mode's softness by `d` (in sharp mode only).
+    pub fn soften(&mut self, d: f32) {
+        if self.mode == Mode::Sharp {
+            self.softness = ((self.softness + d) * 10.0).round().clamp(0.0, 10.0) / 10.0;
+        }
     }
 
     fn shader(&self) -> Option<&Material> {
@@ -133,6 +157,9 @@ impl Presenter {
         if let Some(m) = self.shader() {
             m.set_uniform("texel", vec2(1.0 / LOGICAL_W, 1.0 / LOGICAL_H));
             m.set_uniform("scale", window.scale);
+            if self.mode == Mode::Sharp {
+                m.set_uniform("softness", self.softness);
+            }
             gl_use_material(m);
         }
         draw_texture_ex(
@@ -168,6 +195,7 @@ varying highp vec2 uv;
 uniform sampler2D Texture;
 uniform vec2 texel;
 uniform float scale;
+uniform float softness;
 
 vec4 T(vec2 p) {
     return texture2D(Texture, (p + 0.5) * texel);
@@ -176,11 +204,13 @@ vec4 T(vec2 p) {
 void main() {
     vec2 pos = uv / texel;
     vec2 cell = floor(pos);
-    // inside a source pixel its own colour; only the last half window pixel on each side
-    // of a boundary blends towards the neighbour (50% right on the boundary)
+    // inside a source pixel its own colour; a band of width w (source pixels) around each
+    // boundary blends towards the neighbour, 50% right on the boundary. w is one window
+    // pixel at softness 0 and the whole source pixel (bilinear) at 1.
+    float w = clamp(mix(1.0 / scale, 1.0, softness), 0.001, 1.0);
     vec2 d = pos - cell - 0.5;
-    vec2 range = vec2(max(0.5 - 0.5 / scale, 0.0));
-    vec2 p = cell + (d - clamp(d, -range, range)) * scale;
+    vec2 range = vec2(0.5 - 0.5 * w);
+    vec2 p = cell + (d - clamp(d, -range, range)) / w;
     vec2 i = floor(p);
     vec2 w = p - i;
     vec4 c = mix(mix(T(i), T(i + vec2(1.0, 0.0)), w.x), mix(T(i + vec2(0.0, 1.0)), T(i + vec2(1.0, 1.0)), w.x), w.y);

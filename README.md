@@ -172,6 +172,8 @@ shader (`engine/ssg/src/present.rs`). H cycles the modes; SSG_SCALE picks the fi
 - **Sharp** (the default): the original pixels as crisp squares of equal size. Only the
   window pixel on a boundary between two source pixels is blended (sharp bilinear), so
   text and small sprites keep their single-pixel detail at any window size.
+  The [ and ] keys (or SSG_SOFTNESS=0-1) widen that blend in steps of 10%, up to plain
+  bilinear filtering at 100%.
 - **Smooth**: an edge-directed pixel-art filter in the style of Hyllian's xBR, written for
   this engine. For each corner of each pixel it compares the colour differences along the
   two diagonals of the 4x4 neighbourhood, and where an edge runs through the corner it

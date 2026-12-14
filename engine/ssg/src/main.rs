@@ -238,8 +238,15 @@ async fn main() {
             present.mode = present.mode.next(assets.has_hd());
             assets.use_hd = present.mode == present::Mode::Hd;
         }
+        if is_key_pressed(KeyCode::LeftBracket) {
+            present.soften(-0.1);
+        }
+        if is_key_pressed(KeyCode::RightBracket) {
+            present.soften(0.1);
+        }
         let scr = present.begin();
-        let mode = present.mode.name();
+        let mode = present.label();
+        let mode_name = present.mode.name();
 
         if let Some(it) = intro.as_mut() {
             if is_key_pressed(KeyCode::Space) || is_key_pressed(KeyCode::Escape) {
@@ -286,7 +293,7 @@ async fn main() {
                 }
                 if frame == 10 {
                     present.finish();
-                    get_screen_data().export_png(&format!("{prefix}_{mode}.png"));
+                    get_screen_data().export_png(&format!("{prefix}_{mode_name}.png"));
                     break;
                 }
             }
@@ -532,7 +539,7 @@ async fn main() {
 
         let mouse = scr.mouse().map(|m| format!("({:.0}, {:.0})", m.x, m.y)).unwrap_or_default();
         let who = player.as_deref().map(|p| format!("player {p}  ")).unwrap_or_default();
-        let hud = format!("{who}{name}  [{pic:04x}]  {mode}  {mouse}   <-/-> scene, I intro, H smooth/HD/original, Esc quit");
+        let hud = format!("{who}{name}  [{pic:04x}]  {mode}  {mouse}   <-/-> scene, I intro, H picture mode, [ ] softness, Esc quit");
         present.finish();
         draw_rectangle(0.0, 0.0, screen_width(), 26.0, Color::new(0.0, 0.0, 0.0, 0.6));
         draw_text(&hud, 8.0, 19.0, 22.0, WHITE);
@@ -540,7 +547,7 @@ async fn main() {
             frame += 1;
             if frame % 3 == 0 {
                 present.finish();
-                get_screen_data().export_png(&format!("{prefix}_{scene:02}_{mode}.png"));
+                get_screen_data().export_png(&format!("{prefix}_{scene:02}_{mode_name}.png"));
                 // each scene in every mode
                 present.mode = present.mode.next(assets.has_hd());
                 assets.use_hd = present.mode == present::Mode::Hd;
