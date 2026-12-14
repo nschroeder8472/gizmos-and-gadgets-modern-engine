@@ -204,13 +204,13 @@ vec4 T(vec2 p) {
 void main() {
     vec2 pos = uv / texel;
     vec2 cell = floor(pos);
-    // inside a source pixel its own colour; a band of width w (source pixels) around each
-    // boundary blends towards the neighbour, 50% right on the boundary. w is one window
+    // inside a source pixel its own colour; a band (in source pixels) around each
+    // boundary blends towards the neighbour, 50% right on the boundary. It is one window
     // pixel at softness 0 and the whole source pixel (bilinear) at 1.
-    float w = clamp(mix(1.0 / scale, 1.0, softness), 0.001, 1.0);
+    float band = clamp(mix(1.0 / scale, 1.0, softness), 0.001, 1.0);
     vec2 d = pos - cell - 0.5;
-    vec2 range = vec2(0.5 - 0.5 * w);
-    vec2 p = cell + (d - clamp(d, -range, range)) / w;
+    vec2 range = vec2(0.5 - 0.5 * band);
+    vec2 p = cell + (d - clamp(d, -range, range)) / band;
     vec2 i = floor(p);
     vec2 w = p - i;
     vec4 c = mix(mix(T(i), T(i + vec2(1.0, 0.0)), w.x), mix(T(i + vec2(0.0, 1.0)), T(i + vec2(1.0, 1.0)), w.x), w.y);
