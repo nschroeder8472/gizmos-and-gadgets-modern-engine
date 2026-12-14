@@ -139,6 +139,8 @@ pub struct Player {
     pub hole_below: bool,
     /// Collision x of the vent or trampoline in use (ALIGN_OBJECT).
     pub object_x: Option<i32>,
+    /// Picture y of that object (ALIGN_OBJECT's second argument counts from it).
+    pub object_y: Option<i32>,
     pub events: Vec<Event>,
     /// Whether the entity can collide with others (SET_COLLISION).
     pub collides: bool,
@@ -168,6 +170,7 @@ impl Player {
             y_set: true,
             hole_below: false,
             object_x: None,
+            object_y: None,
             events: Vec::new(),
             collides: true,
             loop_start: 0,
@@ -274,6 +277,9 @@ impl Player {
                     cmd::ALIGN_OBJECT => {
                         if let (Some(ox), false) = (self.object_x, a == i16::MIN) {
                             self.x = ox + a as i32;
+                        }
+                        if let (Some(oy), false) = (self.object_y, b == i16::MIN) {
+                            self.y = oy + b as i32;
                         }
                         self.pc += 1;
                     }

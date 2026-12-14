@@ -200,6 +200,12 @@ its entity list is the banana, 0x1000 when the banana flies left, 0x2000 right):
   a trampoline under a fall (38/39), a banana (30/31: it sits to eat, drops what it
   carries, and its END_BANANA_C takes the banana away).
 - Walking into a wall (the obstacle lists) turns the chimp round (10/11).
+- ALIGN_OBJECT (the vent, trampoline and paddle states, player and chimps) places the
+  entity at the object's picture position plus its arguments (x, and y unless -32768), as
+  the Win32 `area_screen_animated_obj` (picture rect first) shows: a vent's picture y - 9
+  is the player's floor y. Aligning to the collision box instead (6 pixels further right)
+  set chimps down after a vent ride on the edge of the hole they came up through, and they
+  fell back and rode up again for ever.
 The six-floor room scripts (103e/1042) have the vent, trampoline and paddle states 36-41;
 the three-floor ones (103d/1041) have 36 states, and all leave some of 13-15 and 17-19
 empty. The engine does not enter a state the chimp's script lacks or leaves empty.

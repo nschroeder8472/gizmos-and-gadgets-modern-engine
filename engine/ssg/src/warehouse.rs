@@ -1151,8 +1151,11 @@ impl Warehouse {
                 }
             }
             st::VENT_L..=67 => {
-                if let Some((i, r, _)) = object(t.object).filter(|_| matches!(t.object, Some(CollRef::Animated(_)))) {
-                    p.object_x = Some(r.x as i32);
+                if let Some(Some((i, o))) = matches!(t.object, Some(CollRef::Animated(_))).then(|| object(t.object).and_then(|(i, _, _)| room.animated.get(i).map(|o| (i, o)))) {
+                    // ALIGN_OBJECT measures from the object's picture (`gfx`), not its
+                    // collision box: the vent's y - 9 is the player's floor y
+                    p.object_x = Some(o.gfx.x as i32);
+                    p.object_y = Some(o.gfx.y as i32);
                     self.using = Some(i);
                 }
             }
@@ -1200,7 +1203,8 @@ impl Warehouse {
                 let wait = p.wait;
                 self.player_enter(room, kind, p, state, &touch);
                 if let Some(t) = spot.and_then(|i| room.animated.get(i).map(|a| (i, a))) {
-                    p.object_x = Some(t.1.coll.x as i32);
+                    p.object_x = Some(t.1.gfx.x as i32);
+                    p.object_y = Some(t.1.gfx.y as i32);
                     self.using = Some(t.0);
                 }
                 if next.keep_step {
@@ -1793,7 +1797,8 @@ fn chimp_enter(c: &mut Chimp, room: &Room, kind: ViewKind, next: usize, t: &Touc
                 c.found = Some(i);
             }
             if let Some(a) = c.found.and_then(|i| room.animated.get(i)) {
-                c.e.object_x = Some(a.coll.x as i32);
+                c.e.object_x = Some(a.gfx.x as i32);
+                c.e.object_y = Some(a.gfx.y as i32);
                 c.using = c.found;
             }
         }
