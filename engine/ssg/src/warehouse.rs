@@ -1233,15 +1233,15 @@ impl Warehouse {
         if p.is_walking() || p.is_jumping() {
             // Walls of this floor; trampolines stand in the way unless jumped onto.
             let walking = p.is_walking();
-            let blocked = room.obstacles.iter().any(|o| {
-                o.level as i32 == floor && cx + HALF_BODY > o.b as i32 && cx - HALF_BODY < (o.b + o.d) as i32
-            }) || (walking
-                && room.animated.iter().any(|a| {
-                    a.coll_flags & coll::TRAMPOLINE != 0
-                        && on_floor(a.coll.y)
-                        && cx + HALF_BODY > a.coll.x as i32
-                        && cx - HALF_BODY < (a.coll.x + a.coll.w) as i32
-                }));
+            // Only something on the side the player moves to stops it, so a player that
+            // ends up overlapping a wall (a jump into it) can always step back out.
+            let dx = p.last_dx;
+            let ahead = |x: i32, w: i32| cx + HALF_BODY > x && cx - HALF_BODY < x + w && (x + w / 2 - (cx - dx)).signum() == dx.signum();
+            let blocked = room.obstacles.iter().any(|o| o.level as i32 == floor && ahead(o.b as i32, o.d as i32))
+                || (walking
+                    && room.animated.iter().any(|a| {
+                        a.coll_flags & coll::TRAMPOLINE != 0 && on_floor(a.coll.y) && ahead(a.coll.x as i32, a.coll.w as i32)
+                    }));
             // the original holds the player at the wall in the same state
             if blocked && p.last_dx != 0 {
                 p.x -= p.last_dx;
@@ -1538,7 +1538,7 @@ impl Warehouse {
                 let (cx, floor, dx) = (c.e.center_x(), c.e.floor, c.e.last_dx);
                 let ahead = |o: &&tlc::area::LevelRecord| {
                     let mid = o.b as i32 + o.d as i32 / 2;
-                    o.level as i32 == floor && cx + HALF_BODY > o.b as i32 && cx - HALF_BODY < (o.b + o.d) as i32 && (mid - cx).signum() == dx.signum()
+                    o.level as i32 == floor && cx + HALF_BODY > o.b as i32 && cx - HALF_BODY < (o.b + o.d) as i32 && (mid - (cx - dx)).signum() == dx.signum()
                 };
                 if room.obstacles.iter().find(ahead).is_some() {
                     c.wall = dx.signum();
