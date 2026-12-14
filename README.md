@@ -183,6 +183,10 @@ shader (`engine/ssg/src/present.rs`). H cycles the modes; SSG_SCALE picks the fi
 - **HD**: the upscaled picture pack, when one is present.
 - **Original**: the original pixels as hard squares, uneven in size at most window sizes.
 
+The mode and softness last chosen are kept in `settings.txt` beside `players.dat`
+(`picture=sharp`, `softness=0.3`); SSG_SCALE and SSG_SOFTNESS override them for one run,
+and captures (SSG_SHOT*) neither read nor write the file.
+
 Window-space overlays (the help line, messages) and screenshots come after the scaled
 picture.
 

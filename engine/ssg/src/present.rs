@@ -1,13 +1,13 @@
 //! How the game's 320x200 picture reaches the window.
 //!
-//! - **Smooth** (the default): every frame is drawn at 320x200 into a render target, then
+//! - **Smooth**: every frame is drawn at 320x200 into a render target, then
 //!   scaled to the window by an edge-directed pixel-art filter in the style of Hyllian's
 //!   xBR (written for this engine): for each corner of each pixel it weighs the colour
 //!   differences along the two diagonals, and where an edge runs through the corner it
 //!   blends in the neighbouring colour along a 45-degree, shallow or steep line,
 //!   antialiased over one window pixel. Stair-stepped edges come out as clean lines and
 //!   curves while flat areas and the dithering stay as they are.
-//! - **Sharp**: the original pixels as crisp squares, but every square gets the same size:
+//! - **Sharp** (the default): the original pixels as crisp squares, but every square gets the same size:
 //!   only the window pixel on a boundary between two source pixels is blended (sharp
 //!   bilinear), so text and small sprites keep their single-pixel detail. `softness`
 //!   (0-1, the [ and ] keys) widens that blend up to plain bilinear filtering.
@@ -70,7 +70,7 @@ pub struct Presenter {
 }
 
 impl Presenter {
-    pub fn new(mode: Mode) -> Self {
+    pub fn new(mode: Mode, softness: f32) -> Self {
         let target = render_target(LOGICAL_W as u32, LOGICAL_H as u32);
         target.texture.set_filter(FilterMode::Nearest);
         let material = load_material(
@@ -97,7 +97,7 @@ impl Presenter {
         if let Err(e) = &sharp {
             eprintln!("sharp filter unavailable: {e:?}");
         }
-        let softness = std::env::var("SSG_SOFTNESS").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0f32).clamp(0.0, 1.0);
+        let softness = softness.clamp(0.0, 1.0);
         Presenter { mode, softness, target, material: material.ok(), sharp: sharp.ok(), pending: false }
     }
 

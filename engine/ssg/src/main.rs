@@ -54,6 +54,7 @@ mod puzzles;
 mod recolor;
 mod save;
 mod screen;
+mod settings;
 mod signin;
 mod simple;
 mod sound;
@@ -139,10 +140,17 @@ async fn main() {
         },
     };
 
-    // The picture: smooth filter by default (SSG_SCALE=smooth, hd or original); H cycles.
-    let start_mode = std::env::var("SSG_SCALE").ok().and_then(|v| present::Mode::parse(&v)).unwrap_or(present::Mode::Sharp);
+    // The picture: the saved settings, overridden by SSG_SCALE (sharp, smooth, hd or
+    // original) and SSG_SOFTNESS (0-1); H cycles the mode, [ and ] change the softness.
+    // Captures neither read nor write the saved settings.
+    let capture = std::env::vars().any(|(k, _)| k.starts_with("SSG_SHOT"));
+    let saved = if capture { settings::Settings::default() } else { settings::Settings::load(&players::save_dir()) };
+    let start_mode = std::env::var("SSG_SCALE").ok().and_then(|v| present::Mode::parse(&v)).unwrap_or(saved.picture);
     let start_mode = if start_mode == present::Mode::Hd && !assets.has_hd() { present::Mode::Sharp } else { start_mode };
-    let mut present = present::Presenter::new(start_mode);
+    let softness = std::env::var("SSG_SOFTNESS").ok().and_then(|v| v.parse().ok()).unwrap_or(saved.softness);
+    let mut present = present::Presenter::new(start_mode, softness);
+    // only a key press writes the file, so a run with SSG_SCALE does not change it
+    let mut saved = settings::Settings { picture: present.mode, softness: present.softness };
     assets.use_hd = present.mode == present::Mode::Hd;
 
     if let Ok(dir) = std::env::var("SSG_SOUND_WAV") {
@@ -243,6 +251,13 @@ async fn main() {
         }
         if is_key_pressed(KeyCode::RightBracket) {
             present.soften(0.1);
+        }
+        let now = settings::Settings { picture: present.mode, softness: present.softness };
+        if now != saved && !capture {
+            if let Err(e) = now.save(&players::save_dir()) {
+                eprintln!("settings.txt: {e}");
+            }
+            saved = now;
         }
         let scr = present.begin();
         let mode = present.label();
