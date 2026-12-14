@@ -230,6 +230,8 @@ pub struct Warehouse {
     hit_by: Option<usize>,
     /// The player's state tables (DS:0x127e).
     state_table: Rc<crate::player_table::StateTable>,
+    /// The chimps' tables (DS:0x1d2e and 0x1f10).
+    chimp_tables: Rc<crate::player_table::ChimpTables>,
     /// Game frames without a key held (the idle key comes once, `198d:02b8`).
     key_idle: u32,
     /// DS:0x459c and 0x47e0: per building, the level left in progress.
@@ -398,6 +400,7 @@ impl Warehouse {
             picking: None,
             hit_by: None,
             state_table: Rc::new(crate::player_table::StateTable::load(&assets.exe)),
+            chimp_tables: Rc::new(crate::player_table::ChimpTables::load(&assets.exe)),
             key_idle: 0,
             levels: Default::default(),
             resumed: None,
@@ -883,7 +886,7 @@ impl Warehouse {
             let mut e = Player::new(view.script.clone(), x, kind.floor_y(floor), state);
             e.floor = floor;
             e.y_set = false;
-            self.chimps.push(Chimp { e, room, idle: 0, pending: None, held: None, target: None });
+            self.chimps.push(Chimp { e, room, pending: None, held: None, target: None, door_timer: -1, wall: 0, found: None, using: None });
         }
     }
 
@@ -1007,12 +1010,6 @@ impl Warehouse {
     /// the first object of the floor's collision list it overlaps.
     fn player_touches(&self, room: &Room, p: &Player) -> Touch {
         let mut t = Touch::default();
-        let (px, pw) = (p.x, p.width());
-        let overlaps = |x: i16, w: i16| (x as i32) < px + pw && px < (x + w) as i32;
-        if let Some(k) = self.packages.get(self.room).and_then(|l| l.iter().find(|k| k.floor == p.floor && k.x < px + pw && px < k.x + k.w)) {
-            t.flags |= coll::PACKAGE;
-            t.package = Some((k.x, k.floor));
-        }
         // another entity: the first chimp of the room on this floor whose frame overlaps;
         // 0x1000 when it faces left, 0x2000 right
         if p.collides {
@@ -1022,6 +1019,19 @@ impl Warehouse {
                 t.flags |= if c.e.facing_left() { coll::CHIMP_LEFT } else { coll::CHIMP_RIGHT };
                 t.chimp = Some(i);
             }
+        }
+        let o = Self::touches(room, self.packages.get(self.room).map(Vec::as_slice).unwrap_or(&[]), p);
+        Touch { flags: t.flags | o.flags, chimp: t.chimp, ..o }
+    }
+
+    /// The package and room-object part of `1adb:03b0` for any entity.
+    fn touches(room: &Room, packages: &[Package], p: &Player) -> Touch {
+        let mut t = Touch::default();
+        let (px, pw) = (p.x, p.width());
+        let overlaps = |x: i16, w: i16| (x as i32) < px + pw && px < (x + w) as i32;
+        if let Some(k) = packages.iter().find(|k| k.floor == p.floor && k.x < px + pw && px < k.x + k.w) {
+            t.flags |= coll::PACKAGE;
+            t.package = Some((k.x, k.floor));
         }
         let list = room.collisions.get(p.floor.max(0) as usize).map(Vec::as_slice).unwrap_or(&[]);
         for &c in list {
@@ -1432,6 +1442,7 @@ impl Warehouse {
         let Some(view) = Self::entity_view(&self.chimp_views, kind) else { return };
         let script = view.script.clone();
         let here = self.room;
+        let tables = self.chimp_tables.clone();
         let mut chimps = std::mem::take(&mut self.chimps);
         for c in chimps.iter_mut() {
             if c.room != here {
@@ -1440,8 +1451,14 @@ impl Warehouse {
             if !Rc::ptr_eq(&c.e.script, &script) {
                 c.e.script = script.clone();
             }
-            chimp_think(c, &mut self.rng);
-            let before = c.e.center_x();
+            // 1adb:03b0, then 2a80:0112
+            let touch = Self::touches(room, &self.packages[here], &c.e);
+            if let Some(next) = chimp_think(c, &tables, room, &self.packages[here], touch.flags, &mut self.rng) {
+                let usable = script.states.get(next).is_some_and(|s| !matches!(s.ops.as_slice(), [tlc::eseq::EOp::Cmd { cmd: tlc::eseq::cmd::END, .. }]));
+                if usable && next != c.e.state {
+                    chimp_enter(c, room, kind, next, &touch, &self.packages[here]);
+                }
+            }
             c.e.step();
             if c.e.y_set {
                 c.e.floor = kind.floor_of_y(c.e.y);
@@ -1450,14 +1467,13 @@ impl Warehouse {
             if chimp::on_floor(c.e.state) {
                 c.e.y = kind.floor_y(c.e.floor);
             }
-            chimp_collide(c, room, kind, before);
-            if chimp::walking(c.e.state) {
-                let cx = c.e.center_x();
-                if let Some(k) = self.packages[here].iter().find(|k| {
-                    k.floor == c.e.floor && (k.part == BANANAS || c.held.is_none()) && crossed(before, cx, k.x as i16, k.w as i16)
-                }) {
-                    c.target = Some((k.x, k.floor));
-                    c.e.set(if c.e.facing_left() { chimp::PICK_UP_L } else { chimp::PICK_UP_R });
+            // walls hold the chimp back; its think turns it round (word 0x19)
+            c.wall = 0;
+            if c.e.last_dx != 0 {
+                let (cx, floor) = (c.e.center_x(), c.e.floor);
+                if room.obstacles.iter().any(|o| o.level as i32 == floor && cx + HALF_BODY > o.b as i32 && cx - HALF_BODY < (o.b + o.d) as i32) {
+                    c.wall = c.e.last_dx.signum();
+                    c.e.x -= c.e.last_dx;
                 }
             }
             for event in std::mem::take(&mut c.e.events) {
@@ -1476,6 +1492,11 @@ impl Warehouse {
                         }
                     }
                 }
+                if event == Event::AnimateObject {
+                    if let Some(o) = c.using.and_then(|i| self.objects.get_mut(i)) {
+                        *o = ObjectAnim { pos: 0, timer: 0, playing: true };
+                    }
+                }
                 if event == Event::DropPart {
                     if let Some(part) = c.held.take() {
                         self.drop_package(here, c.e.center_x(), c.e.floor, part);
@@ -1491,6 +1512,21 @@ impl Warehouse {
                         Some(Pending::Hole { room }) => {
                             c.room = room;
                             c.e.set(if left { chimp::FALL_IN_L } else { chimp::FALL_IN_R });
+                        }
+                        Some(Pending::Puzzle { door, .. }) => {
+                            // 2a80:032f: out of the door's other end, and no door for a while
+                            let (r, d) = self.partner_door(here, door).unwrap_or((here, door));
+                            let to = self.area.as_ref().and_then(|a| a.rooms.get(r)).cloned();
+                            if let Some((to, o)) = to.as_ref().and_then(|t| t.statics.get(d).map(|o| (t, o))) {
+                                let k = ViewKind::of(to);
+                                c.room = r;
+                                c.e.x = o.gfx.x as i32 + if k == ViewKind::Large { 10 } else { 4 };
+                                c.e.floor = k.floor_of_rect(o.coll.y);
+                                c.e.y = k.floor_y(c.e.floor);
+                                c.e.y_set = false;
+                            }
+                            c.e.set(chimp::OUT_OF_DOOR);
+                            c.door_timer = CHIMP_DOOR_WAIT;
                         }
                         _ => c.e.set(chimp::WALK_L),
                     }
@@ -1529,6 +1565,7 @@ impl Warehouse {
 }
 
 /// Chimp script states (S 103d/103e and 1041/1042).
+#[allow(dead_code)]
 mod chimp {
     pub const FORWARD: usize = 0;
     pub const WALK_L: usize = 2;
@@ -1553,16 +1590,18 @@ mod chimp {
     pub const FALL_OUT_R: usize = 33;
     pub const FALL_IN_L: usize = 34;
     pub const FALL_IN_R: usize = 35;
-
-    pub fn walking(s: usize) -> bool {
-        s == WALK_L || s == WALK_R
-    }
+    /// Into an open puzzle door, and out of its other end.
+    pub const INTO_DOOR: usize = 20;
+    pub const OUT_OF_DOOR: usize = 21;
 
     /// States in which the chimp stands on its floor.
     pub fn on_floor(s: usize) -> bool {
         matches!(s, FORWARD | WALK_L | WALK_R | IDLE_L | IDLE_R | 8 | 9 | TURN_TO_R | TURN_TO_L | EAT_L | EAT_R)
     }
 }
+
+/// Frames before a chimp out of a puzzle door may take one again (`2a80:032f`).
+const CHIMP_DOOR_WAIT: i32 = 0x2da;
 
 /// The original's 0x96 frames of safety after a hit.
 const SAFE_AFTER_HIT: u32 = 0x96;
@@ -1574,9 +1613,16 @@ struct Chimp {
     held: Option<u16>,
     /// Package it is picking up.
     target: Option<(i32, i32)>,
-    /// Game frames left standing still.
-    idle: u32,
     pending: Option<Pending>,
+    /// Frames before it may take a puzzle door again (word 18: 0x2da after coming out of
+    /// one, counting down to -1).
+    door_timer: i32,
+    /// The wall it ran into on its last step: -1 on the left, 1 on the right (word 0x19).
+    wall: i32,
+    /// The vent, trampoline or paddle its probes or feet last found (word 0x1c), and the
+    /// one it uses.
+    found: Option<usize>,
+    using: Option<usize>,
 }
 
 struct Banana {
@@ -1591,74 +1637,128 @@ fn overlap(a: &Player, b: &Player, inset: i32) -> bool {
 }
 
 
-/// Random chimp behaviour. The original uses per-state probability tables (Win32
-/// `chimp_rand_behavior_table`), not decoded yet; these rates are approximations.
-fn chimp_think(c: &mut Chimp, rng: &mut Rng) {
-    let s = c.e.state;
-    let left = c.e.facing_left();
-    if chimp::walking(s) {
-        let r = rng.next() % 1000;
-        if r < 6 {
-            c.idle = 30 + rng.next() % 90;
-            c.e.set(if left { chimp::IDLE_L } else { chimp::IDLE_R });
-        } else if r < 10 {
-            c.e.set(if left { chimp::JUMP_L } else { chimp::JUMP_R });
-        } else if r < 13 {
-            c.e.set(if left { chimp::TURN_TO_R } else { chimp::TURN_TO_L });
-        }
-    } else if matches!(s, chimp::IDLE_L | chimp::IDLE_R | chimp::FORWARD) {
-        if c.idle > 0 {
-            c.idle -= 1;
-        } else {
-            let go_left = if s == chimp::FORWARD { rng.next() % 2 == 0 } else { s == chimp::IDLE_L };
-            c.e.set(if go_left { chimp::WALK_L } else { chimp::WALK_R });
+/// `2a80:0112`: a chimp's next state. Its state's random choices first (the first that
+/// fires wins, else the default), then the flag table of the state chosen; walking into a
+/// wall turns round.
+fn chimp_think(c: &mut Chimp, t: &crate::player_table::ChimpTables, room: &Room, packages: &[Package], flags: u16, rng: &mut Rng) -> Option<usize> {
+    if c.door_timer >= 0 {
+        c.door_timer -= 1;
+    }
+    let (keep, default, choices) = t.choices(c.e.state)?;
+    let mut next = if *keep { c.e.state as i16 } else { *default };
+    if !*keep {
+        let left = c.e.script.states.get(c.e.state).is_some_and(|s| s.direction < 0);
+        for ch in choices {
+            let (mut x, mut w) = (c.e.x, c.e.width());
+            let fire = if ch.mask == 4 {
+                // the middle of the chimp, at an open puzzle door
+                x += w / 2 - 2;
+                w = 4;
+                c.door_timer < 0 && chimp_probe(room, packages, c.e.floor, x, w, &mut c.found) & 4 != 0 && !ch.disabled
+            } else if ch.dx == -1 {
+                true
+            } else {
+                if left {
+                    x -= ch.dx as i32;
+                } else {
+                    w += ch.dx as i32;
+                }
+                chimp_probe(room, packages, c.e.floor, x, w, &mut c.found) & ch.mask != 0 && !ch.disabled
+            };
+            if fire && (rng.next() % 1000) < ch.probability as u32 {
+                next = ch.next;
+                break;
+            }
         }
     }
+    // a chimp carrying something walks on
+    if c.held.is_some() {
+        if next == chimp::PICK_UP_L as i16 {
+            next = chimp::WALK_L as i16;
+        } else if next == chimp::PICK_UP_R as i16 {
+            next = chimp::WALK_R as i16;
+        }
+    }
+    if next < 0 {
+        return None;
+    }
+    let mut next = t.flag_state(next as usize, flags).unwrap_or(next as usize);
+    if next == chimp::WALK_L && c.wall < 0 {
+        next = chimp::TURN_TO_R;
+    }
+    if next == chimp::WALK_R && c.wall > 0 {
+        next = chimp::TURN_TO_L;
+    }
+    Some(next)
 }
 
-/// Walls, side doors and holes for a chimp, as for the player.
-fn chimp_collide(c: &mut Chimp, room: &Room, kind: ViewKind, before: i32) {
-    let e = &mut c.e;
-    let floor = e.floor;
-    let on_floor = |y: i16| kind.floor_of_rect(y) == floor;
-    let cx = e.center_x();
-    let moving = chimp::walking(e.state) || (chimp::JUMP_L..=chimp::JUMP_R).contains(&e.state);
-    if moving && e.last_dx != 0 {
-        let blocked = room.obstacles.iter().any(|o| {
-            o.level as i32 == floor && cx + HALF_BODY > o.b as i32 && cx - HALF_BODY < (o.b + o.d) as i32
-        });
-        if blocked {
-            e.x -= e.last_dx;
-            if chimp::walking(e.state) {
-                e.set(if e.facing_left() { chimp::TURN_TO_R } else { chimp::TURN_TO_L });
+/// `1adb:01ef`: collision flags of what lies in `x..x + w` on a floor: a package (0x800),
+/// then every object of the floor's collision list.
+fn chimp_probe(room: &Room, packages: &[Package], floor: i32, x: i32, w: i32, found: &mut Option<usize>) -> u16 {
+    let mut flags = 0;
+    if packages.iter().any(|k| k.floor == floor && k.x < x + w && x < k.x + k.w) {
+        flags |= coll::PACKAGE;
+    }
+    for &c in room.collisions.get(floor.max(0) as usize).map(Vec::as_slice).unwrap_or(&[]) {
+        let (f, r) = match c {
+            CollRef::Static(i) => room.statics.get(i).map(|o| (o.coll_flags, o.coll)),
+            CollRef::Animated(i) => room.animated.get(i).map(|o| (o.coll_flags, o.coll)),
+        }
+        .unwrap_or((0, Rect16 { x: 0, y: 0, w: 0, h: 0 }));
+        if (r.x as i32) < x + w && x < (r.x + r.w) as i32 {
+            flags |= f;
+            if let (CollRef::Animated(i), true) = (c, f & 0x780 != 0) {
+                *found = Some(i);
             }
-            return;
         }
     }
-    if !chimp::walking(e.state) {
-        return;
-    }
-    let left = e.facing_left();
-    let want = if left { coll::DOOR_LEFT } else { coll::DOOR_RIGHT };
-    if let Some(d) = room.statics.iter().find(|s| {
-        s.coll_flags & want != 0
-            && on_floor(s.coll.y)
-            && if left { cx - HALF_BODY < (s.coll.x + s.coll.w) as i32 } else { cx + HALF_BODY > s.coll.x as i32 }
-    }) {
-        e.set(if left { chimp::DOOR_L } else { chimp::DOOR_R });
-        c.pending = Some(Pending::Door { room: (d.target & 0xf) as usize, through_left: left });
-        return;
-    }
-    if let Some(h) = room.statics.iter().find(|s| {
-        s.coll_flags & (coll::HOLE | coll::HOLE_TO_ROOM) != 0 && on_floor(s.coll.y) && crossed(before, cx, s.coll.x, s.coll.w)
-    }) {
-        e.hole_cx = Some(h.coll.x as i32 + h.coll.w as i32 / 2);
-        if h.coll_flags & coll::HOLE_TO_ROOM != 0 && kind == ViewKind::Large {
-            e.set(if left { chimp::FALL_OUT_L } else { chimp::FALL_OUT_R });
-            c.pending = Some(Pending::Hole { room: (h.target & 0xf) as usize });
-        } else {
-            e.set(if left { chimp::FALL_L } else { chimp::FALL_R });
+    flags
+}
+
+/// Enters the state a chimp's tables chose, with what it needs.
+fn chimp_enter(c: &mut Chimp, room: &Room, kind: ViewKind, next: usize, t: &Touch, packages: &[Package]) {
+    let floor = c.e.floor;
+    let on_floor = |y: i16| kind.floor_of_rect(y) == floor;
+    match next {
+        chimp::DOOR_L | chimp::DOOR_R => {
+            let want = if next == chimp::DOOR_L { coll::DOOR_LEFT } else { coll::DOOR_RIGHT };
+            if let Some(d) = room.statics.iter().find(|s| s.coll_flags & want != 0 && on_floor(s.coll.y)) {
+                c.pending = Some(Pending::Door { room: (d.target & 0xf) as usize, through_left: next == chimp::DOOR_L });
+            }
         }
+        chimp::INTO_DOOR => {
+            let mid = c.e.center_x();
+            if let Some(d) = room.statics.iter().position(|s| {
+                s.coll_flags & coll::OPEN_DOOR != 0 && on_floor(s.coll.y) && (s.coll.x as i32) < mid + 2 && mid - 2 < (s.coll.x + s.coll.w) as i32
+            }) {
+                c.pending = Some(Pending::Puzzle { open: true, door: d });
+            }
+        }
+        chimp::FALL_L | chimp::FALL_R | chimp::FALL_OUT_L | chimp::FALL_OUT_R => {
+            if let Some(CollRef::Static(i)) = t.object {
+                if let Some(h) = room.statics.get(i) {
+                    c.e.hole_cx = Some(h.coll.x as i32 + h.coll.w as i32 / 2);
+                    if matches!(next, chimp::FALL_OUT_L | chimp::FALL_OUT_R) {
+                        c.pending = Some(Pending::Hole { room: (h.target & 0xf) as usize });
+                    }
+                }
+            }
+        }
+        // jumps onto a trampoline, vents, trampolines, paddles: the object found
+        15 | 19 | 36..=41 => {
+            if let Some(CollRef::Animated(i)) = t.object {
+                c.found = Some(i);
+            }
+            if let Some(a) = c.found.and_then(|i| room.animated.get(i)) {
+                c.e.object_x = Some(a.coll.x as i32);
+                c.using = c.found;
+            }
+        }
+        chimp::PICK_UP_L | chimp::PICK_UP_R => {
+            c.target = t.package.or_else(|| packages.iter().find(|k| k.floor == floor).map(|k| (k.x, k.floor)));
+        }
+        _ => {}
     }
+    c.e.set(next);
 }
 

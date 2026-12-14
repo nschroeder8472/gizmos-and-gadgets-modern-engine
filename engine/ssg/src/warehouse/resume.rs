@@ -201,7 +201,9 @@ impl Warehouse {
             c.e.set(if c.e.x > 160 { chimp::WALK_L } else { chimp::WALK_R });
             c.target = None;
             c.pending = None;
-            c.idle = 0;
+            c.door_timer = -1;
+            c.wall = 0;
+            c.using = None;
         }
         self.resumed = Some(s.clone());
     }

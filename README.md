@@ -174,12 +174,29 @@ levels of a building use chimp frames 103b/103c with scripts 103d/103e, the othe
 103f/1040 with 1041/1042. Bananas use frames 1037/1038 and scripts 1035/1036; the player's
 THROW_BANANA command gives the banana's script state and x offset.
 
-Chimps walk, turn at walls, go through side doors and fall through holes into other rooms;
-only chimps in the shown room move. Their random choices (stop, jump, turn) use guessed
-rates: the original's per-state probability tables (Win32 `chimp_rand_behavior_table`)
-are not decoded yet. A chimp touching the player knocks it over (states 48/49), after
-which chimps leave the player alone for 0x96 frames. A banana hitting a chimp makes it sit
-and eat (states 30/31).
+Only chimps in the shown room move. Each game frame a chimp's next state comes from the
+game's chimp tables (`2a80:0112`), after its collision flags are gathered as the player's
+are (`1adb:03b0`):
+- DS:0x1d2e, per state, random choices: a header (word 0 -2: keep the state; word 3 the
+  count, word 4 the default next state), then 6-word entries `dx, mask, unused,
+  probability in 1000, next state, disabled`. An entry probes the chimp's frame stretched
+  `dx` ahead (`1adb:01ef`: packages 0x800, then every object of the floor's collision
+  list); it fires when the probe finds `mask` (or always, dx -1) and the random number
+  comes under the probability; the first that fires wins. Mask 4 (an open puzzle door)
+  probes the chimp's middle 4 pixels, and only once its door timer has run out (0x2da
+  frames after coming out of a puzzle door, `2a80:032f`). Walking chimps jump over holes
+  and vents now and then (5%), jump onto trampolines and over paddles, always take a side
+  door or a package underfoot, and go into an open puzzle door 30% of the time.
+- A chimp carrying something does not pick up (28/29 become walking).
+- DS:0x1f10, per state chosen, a flag table like the player's (only entries without keys
+  count): holes (26/27, or 32/33 into the room below), vents (36/37), paddles (40/41),
+  a trampoline under a fall (38/39), a banana (30/31).
+- Walking into a wall (the obstacle lists) turns the chimp round (10/11).
+The second chimp kind (scripts 103e/1042) has the vent, trampoline and paddle states
+36-41; the first (103d/1041) has 36 states, and leaves 13-15 and 17-19 empty. The engine
+does not enter a state the chimp's script lacks or leaves empty.
+A chimp touching the player knocks it over (see the player's tables). A banana hitting a
+chimp makes it sit and eat (states 30/31; the engine's own check).
 
 ## Parts
 

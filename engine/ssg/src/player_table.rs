@@ -51,10 +51,14 @@ pub struct Next {
 
 impl StateTable {
     pub fn load(exe: &Exe) -> Self {
-        let states = (0..STATES)
+        Self::load_at(exe, TABLES, STATES)
+    }
+
+    fn load_at(exe: &Exe, tables: u16, count: usize) -> Self {
+        let states = (0..count)
             .map(|s| {
                 let mut list = Vec::new();
-                let Some(mut at) = exe.ds_word(TABLES + 2 * s as u16).filter(|&p| p != 0) else { return list };
+                let Some(mut at) = exe.ds_word(tables + 2 * s as u16).filter(|&p| p != 0) else { return list };
                 loop {
                     let w = |i: u16| exe.ds_word(at + 2 * i);
                     let (Some(keys), Some(flags), Some(key_mask), Some(flag_mask), Some(next)) = (w(0), w(1), w(2), w(3), w(4)) else { break };
@@ -77,6 +81,69 @@ impl StateTable {
     pub fn lookup(&self, state: usize, keys: u16, flags: u16) -> Option<Next> {
         let e = self.entries(state).iter().find(|e| e.matches(keys, flags))?;
         Some(Next { state: (e.next & 0x7fff) as usize, keep_step: e.next & 0x8000 != 0 })
+    }
+}
+
+/// A chimp's random choice (DS:0x1d2e, `2a80:0112`): with `probability` in 1000 each
+/// frame, when the probe finds `mask` (or always, `dx` -1), go to `next`. The probe is the
+/// chimp's frame stretched `dx` ahead; mask 4 (an open puzzle door) probes the middle
+/// 4 pixels and only once the door timer has run out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Choice {
+    pub dx: i16,
+    pub mask: u16,
+    pub probability: i16,
+    pub next: i16,
+    pub disabled: bool,
+}
+
+/// Per chimp state: its random choices (None: no change; `keep`: the state stays, then
+/// the flag table), and the flag table of the state chosen (DS:0x1f10, entries as the
+/// player's but with no keys).
+#[derive(Clone, Debug, Default)]
+pub struct ChimpTables {
+    choices: Vec<Option<(bool, i16, Vec<Choice>)>>,
+    flags: StateTable,
+}
+
+const CHIMP_CHOICES: u16 = 0x1d2e;
+const CHIMP_FLAGS: u16 = 0x1f10;
+const CHIMP_STATES: usize = 36;
+
+impl ChimpTables {
+    pub fn load(exe: &Exe) -> Self {
+        let choices = (0..CHIMP_STATES)
+            .map(|st| {
+                let p = exe.ds_word(CHIMP_CHOICES + 2 * st as u16).filter(|&p| p != 0)?;
+                let w = |o: u16| exe.ds_word(p + 2 * o).unwrap_or(0) as i16;
+                if w(0) == -2 {
+                    return Some((true, -1, Vec::new()));
+                }
+                let n = w(3).clamp(0, 16) as u16;
+                let list = (0..n)
+                    .map(|i| {
+                        let e = |o: u16| w(6 + 6 * i + o);
+                        Choice { dx: e(0), mask: e(1) as u16, probability: e(3), next: e(4), disabled: e(5) != 0 }
+                    })
+                    .collect();
+                Some((false, w(4), list))
+            })
+            .collect();
+        let mut flags = StateTable::load_at(exe, CHIMP_FLAGS, CHIMP_STATES);
+        // entries with keys never match a chimp
+        for list in flags.states.iter_mut() {
+            list.retain(|e| e.keys == 0);
+        }
+        ChimpTables { choices, flags }
+    }
+
+    /// The random choices of a state: (keep the state, default next state, choices).
+    pub fn choices(&self, state: usize) -> Option<&(bool, i16, Vec<Choice>)> {
+        self.choices.get(state)?.as_ref()
+    }
+
+    pub fn flag_state(&self, state: usize, flags: u16) -> Option<usize> {
+        self.flags.lookup(state, 0, flags).map(|n| n.state)
     }
 }
 
@@ -135,5 +202,20 @@ mod tests {
         assert_eq!(next(7, key::RIGHT, 0x1000), Some(51));
         // mid-jump states have no table
         assert!(t.entries(12).is_empty());
+
+        let c = ChimpTables::load(&exe);
+        // walking left: mostly keeps walking; a package underfoot is always picked up
+        let (keep, default, list) = c.choices(2).unwrap();
+        assert!(!keep);
+        assert_eq!(*default, 2);
+        assert_eq!(list.last(), Some(&Choice { dx: 0, mask: 0x800, probability: 1000, next: 28, disabled: false }));
+        // standing forward: half the time left, else right
+        assert_eq!(c.choices(0).map(|c| (c.1, c.2[0].next, c.2[0].probability)), Some((3, 2, 500)));
+        // a hole underfoot, a hole to the room below, a banana
+        assert_eq!(c.flag_state(2, 0x1), Some(26));
+        assert_eq!(c.flag_state(3, 0x2), Some(33));
+        assert_eq!(c.flag_state(3, 0x1000), Some(31));
+        assert_eq!(c.flag_state(2, 0), None);
+        assert!(c.choices(26).unwrap().0);
     }
 }
