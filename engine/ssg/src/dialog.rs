@@ -1,0 +1,256 @@
+//! The game's message boxes (`3f56:0000` lays one out, `3f56:0389` draws it, `3f56:0655`
+//! runs it), here the Yes / No box of `3f56:0bb6` that the exit dialog uses.
+//!
+//! A message resource is a group: sub 0 the title, sub 1 the text, sub 2 a word that is 0
+//! when "No" is the highlighted button (`4106:0000`). The box is centred, white (colour
+//! 0xf) with a double black frame and a two-pixel grey (7) shadow; the title is underlined,
+//! the text wrapped to 280 pixels, the footer ("Esc to Go Back", DS:0x3e38) ruled off
+//! above, and the buttons (DS:0x3dea, keys DS:0x3e16) right-aligned at the bottom.
+
+use macroquad::prelude::*;
+use tlc::{Palette, ResourceId};
+
+use crate::assets::Assets;
+use crate::screen::Screen;
+use crate::text::Text;
+
+/// `4106:00b2`: "Save & Exit".
+pub const EXIT: u16 = 0x1064;
+const FONT: usize = 0;
+const WRAP: i16 = 0x118;
+const FOOTER: u16 = 0x3e38;
+const LABELS: u16 = 0x3dea;
+const KEYS: u16 = 0x3e16;
+const WHITE_INDEX: u8 = 0xf;
+const SHADOW: u8 = 7;
+const BLACK: u8 = 0;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Layout {
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+    pub title: Option<(i32, i32)>,
+    pub text: (i32, i32),
+    pub footer: Option<(i32, i32)>,
+    /// Per button: x, y, w, h.
+    pub buttons: Vec<(i32, i32, i32, i32)>,
+}
+
+/// `3f56:0000` for a box with right-aligned buttons. Widths are in pixels; `text_h` is the
+/// wrapped text's height.
+pub fn layout(fh: i32, title_w: Option<i32>, text_w: i32, text_h: i32, footer_w: Option<i32>, labels_w: &[i32]) -> Layout {
+    let mut w = text_w;
+    let mut h = text_h + 0x11;
+    let title_y = 6;
+    let mut text_y = 6;
+    let mut footer_y = text_h + 0xb;
+    let mut buttons_y = footer_y;
+    if let Some(tw) = title_w {
+        w = w.max(tw);
+        let gap = fh + 4;
+        h += gap;
+        text_y += gap;
+        buttons_y += gap;
+        footer_y += gap;
+    }
+    if let Some(fw) = footer_w {
+        w = w.max(fw);
+        h += fh + 3;
+        footer_y += 2;
+    }
+    w += 0xc;
+    let widest = labels_w.iter().copied().max().unwrap_or(0);
+    let (bw, bh) = (widest + 0x14, fh + 2);
+    if !labels_w.is_empty() {
+        w = w.max(labels_w.len() as i32 * (widest + 0x1e) + 10);
+        h += fh + 10;
+        buttons_y += 4;
+        footer_y += fh + 10;
+    }
+    let box_w = w + 10;
+    let x = (320 - box_w) / 2;
+    let y = (200 - h) / 2;
+    let inner = w + 8;
+    let title = title_w.map(|tw| (x + (inner - tw) / 2, title_y + y));
+    let text = (x + (inner - text_w) / 2, text_y + y);
+    let footer = footer_w.map(|fw| (x + (inner - fw) / 2, footer_y + y));
+    let mut bx = (x + box_w - 6) - labels_w.len() as i32 * (bw + 10);
+    let buttons = labels_w
+        .iter()
+        .map(|_| {
+            let b = (bx, buttons_y + y, bw, bh);
+            bx += bw + 10;
+            b
+        })
+        .collect();
+    Layout { x, y, w: box_w, h, title, text, footer, buttons }
+}
+
+/// What the player chose.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Answer {
+    Yes,
+    No,
+    Cancel,
+}
+
+pub struct Dialog {
+    title: Vec<u8>,
+    lines: Vec<Vec<u8>>,
+    footer: Vec<u8>,
+    labels: Vec<Vec<u8>>,
+    keys: Vec<u8>,
+    selected: usize,
+    layout: Layout,
+    text: Text,
+    fh: i32,
+}
+
+fn ds_str(assets: &Assets, off: u16) -> Vec<u8> {
+    assets.exe.ds_bytes(off, 40).map(|b| b.iter().copied().take_while(|&c| c != 0).collect()).unwrap_or_default()
+}
+
+impl Dialog {
+    /// The Yes / No box of message resource `id`.
+    pub fn yes_no(assets: &Assets, id: u16) -> Option<Self> {
+        let subs = assets.res.get(ResourceId(id)).ok()?.group().ok()?;
+        let s = |i: usize| -> Vec<u8> { subs.get(i).map(|r| r.data.iter().copied().take_while(|&c| c != 0).collect()).unwrap_or_default() };
+        let (title, body) = (s(0), s(1));
+        let yes_first = subs.get(2).map(|r| r.data.first().copied().unwrap_or(0) != 0).unwrap_or(false);
+        let text = Text::load(assets);
+        let font = text.fonts.get(FONT)?.clone();
+        let fh = font.line_height() as i32;
+        let lines = font.wrap(&body, WRAP);
+        let text_w = lines.iter().map(|l| font.width(l) as i32).max().unwrap_or(0);
+        let footer = ds_str(assets, FOOTER);
+        let labels: Vec<Vec<u8>> = (0..2u16)
+            .map(|i| ds_str(assets, assets.exe.ds_word(LABELS + 4 * i).unwrap_or(0)))
+            .collect();
+        let keys = (0..2u16).map(|i| assets.exe.ds_word(KEYS + 2 * i).unwrap_or(0) as u8).collect();
+        let layout = layout(
+            fh,
+            (!title.is_empty()).then(|| font.width(&title) as i32),
+            text_w,
+            lines.len() as i32 * fh,
+            (!footer.is_empty()).then(|| font.width(&footer) as i32),
+            &labels.iter().map(|l| font.width(l) as i32).collect::<Vec<_>>(),
+        );
+        Some(Dialog { title, lines, footer, labels, keys, selected: if yes_first { 0 } else { 1 }, layout, text, fh })
+    }
+
+    /// `3f56:0655`'s keys and the mouse: Some once a button is chosen or Esc pressed.
+    pub fn update(&mut self, scr: &Screen) -> Option<Answer> {
+        let answer = |i: usize| if i == 0 { Answer::Yes } else { Answer::No };
+        if is_key_pressed(KeyCode::Escape) {
+            return Some(Answer::Cancel);
+        }
+        if is_key_pressed(KeyCode::Left) {
+            self.selected = self.selected.saturating_sub(1);
+        }
+        if is_key_pressed(KeyCode::Right) {
+            self.selected = (self.selected + 1).min(self.labels.len() - 1);
+        }
+        if is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::KpEnter) {
+            return Some(answer(self.selected));
+        }
+        while let Some(c) = get_char_pressed() {
+            if let Some(i) = self.keys.iter().position(|&k| k == c.to_ascii_lowercase() as u8) {
+                return Some(answer(i));
+            }
+        }
+        if is_mouse_button_pressed(MouseButton::Left) {
+            if let Some(at) = scr.mouse() {
+                return self.click(at).map(answer);
+            }
+        }
+        None
+    }
+
+    /// The button under `at`, if any.
+    pub fn click(&mut self, at: Vec2) -> Option<usize> {
+        let i = self.layout.buttons.iter().position(|&(x, y, w, h)| Rect::new(x as f32, y as f32, w as f32, h as f32).contains(at))?;
+        self.selected = i;
+        Some(i)
+    }
+
+    pub fn draw(&mut self, scr: &Screen, pal: &Palette, hd: bool) {
+        let color = |i: u8| {
+            let c = pal.colors[i as usize];
+            Color::from_rgba(c[0], c[1], c[2], 255)
+        };
+        let fill = |x: i32, y: i32, w: i32, h: i32, c: Color| {
+            let p = scr.to_window(vec2(x as f32, y as f32));
+            draw_rectangle(p.x, p.y, w as f32 * scr.scale, h as f32 * scr.scale, c);
+        };
+        let frame = |x: i32, y: i32, w: i32, h: i32, c: Color| {
+            fill(x, y, w, 1, c);
+            fill(x, y + h - 1, w, 1, c);
+            fill(x, y, 1, h, c);
+            fill(x + w - 1, y, 1, h, c);
+        };
+        let l = &self.layout;
+        let (white, black, grey) = (color(WHITE_INDEX), color(BLACK), color(SHADOW));
+        fill(l.x, l.y, l.w, l.h, white);
+        frame(l.x + 3, l.y + 3, l.w - 8, l.h - 8, black);
+        frame(l.x + 2, l.y + 2, l.w - 6, l.h - 6, black);
+        fill(l.x + l.w - 4, l.y + 4, 2, l.h - 6, grey);
+        fill(l.x + 4, l.y + l.h - 4, l.w - 6, 2, grey);
+        let (rx, rw) = (l.x + 4, l.w - 10);
+        if let Some((tx, ty)) = l.title {
+            self.text.draw_line(scr, hd, FONT, tx as f32, ty as f32, &self.title, black, None);
+            fill(rx, ty + self.fh + 1, rw, 1, black);
+        }
+        let (tx, ty) = l.text;
+        for (i, line) in self.lines.iter().enumerate() {
+            self.text.draw_line(scr, hd, FONT, tx as f32, (ty + i as i32 * self.fh) as f32, line, black, None);
+        }
+        if let Some((fx, fy)) = l.footer {
+            fill(rx, fy - 2, rw, 1, black);
+            self.text.draw_line(scr, hd, FONT, fx as f32, fy as f32, &self.footer, black, None);
+        }
+        // 4034:0000, and 4034:016b inverting the highlighted one
+        for (i, &(x, y, w, h)) in l.buttons.iter().enumerate() {
+            fill(x - 1, y, w + 2, h, white);
+            fill(x, y - 1, w, 1, white);
+            fill(x, y + h, w, 1, white);
+            fill(x + 1, y, w - 2, 1, black);
+            fill(x + 1, y + h - 1, w - 2, 1, black);
+            fill(x, y + 1, 1, h - 2, black);
+            fill(x + w - 1, y + 1, 1, h - 2, black);
+            for (cx, cy) in [(x + 1, y + 1), (x + 1, y + h - 2), (x + w - 2, y + 1), (x + w - 2, y + h - 2)] {
+                fill(cx, cy, 1, 1, black);
+            }
+            let ink = if i == self.selected {
+                fill(x + 1, y + 2, w - 2, h - 4, black);
+                fill(x + 2, y + 1, w - 4, 1, black);
+                fill(x + 2, y + h - 2, w - 4, 1, black);
+                white
+            } else {
+                black
+            };
+            let lw = self.text.width(FONT, &self.labels[i], None) as i32;
+            let lx = x + (w - lw) / 2;
+            let ly = y + (h - self.fh) / 2 + 1;
+            self.text.draw_line(scr, hd, FONT, lx as f32, ly as f32, &self.labels[i], ink, None);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exit_box_is_centred_with_buttons_on_the_right() {
+        let l = layout(8, Some(50), 200, 40, Some(70), &[18, 12]);
+        assert_eq!(l.w, 222);
+        assert_eq!((l.x, l.y), ((320 - 222) / 2, (200 - l.h) / 2));
+        assert_eq!(l.h, 40 + 0x11 + 12 + 11 + 18);
+        let (bx, _, bw, bh) = l.buttons[1];
+        assert_eq!(bx + bw + 10, l.x + l.w - 6);
+        assert_eq!((bw, bh), (38, 10));
+        assert_eq!(l.buttons[0].0 + bw + 10, bx);
+    }
+}

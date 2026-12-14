@@ -18,6 +18,7 @@
 //! ("area,room", 0-based; areas are building * 5 + level), optionally standing at SSG_WALK_AT ("floor,x"), carrying the first SSG_GIVE_PARTS parts (SSG_RACE=best or worst: straight into the race with a built vehicle), saving every 6th frame;
 //! SSG_TRACE_STATES=1 prints every player state change;
 //! SSG_TECH="b0,b1,b2" (with SSG_SHOT_WALK) opens the Technology Center with those best levels won;
+//! SSG_EXIT (with SSG_SHOT_WALK) opens the exit dialog after 30 frames;
 //! SSG_SHOT_ROOMS=<prefix> saves every warehouse room of every level and exits;
 //! SSG_PALETTE_LOG=<file.json> records every (picture, palette) pair drawn, written on exit;
 //! SSG_SOUND_WAV=<dir> writes every sound and each piece of music as WAV files and exits;
@@ -32,6 +33,7 @@ mod anim;
 mod assets;
 mod balance;
 mod electricity;
+mod dialog;
 mod energy;
 mod exe;
 mod force;
@@ -152,6 +154,9 @@ async fn main() {
     let walk_shot = std::env::var("SSG_SHOT_WALK").ok();
     let walk_script = walk_shot.as_ref().map(|_| std::env::var("SSG_WALK").unwrap_or_else(|_| "R60 r40 J20 L60 D20 U30".into()));
     let mut warehouse: Option<Warehouse> = None;
+    // the exit dialog (4106:00b2), over the warehouse screens
+    let mut exit_dialog: Option<dialog::Dialog> = None;
+    let exit_shot = std::env::var_os("SSG_EXIT").is_some();
     if rooms_shot.is_some() {
         intro = None;
         warehouse = Some(Warehouse::new(&mut assets, 0, 0));
@@ -321,6 +326,37 @@ async fn main() {
         }
 
         if let Some(wh) = warehouse.as_mut() {
+            if exit_shot && frame == 30 && exit_dialog.is_none() {
+                wh.exit_request = true;
+            }
+            if std::mem::take(&mut wh.exit_request) {
+                exit_dialog = dialog::Dialog::yes_no(&assets, dialog::EXIT);
+            }
+            if let Some(d) = exit_dialog.as_mut() {
+                wh.draw(&mut assets, &scr);
+                d.draw(&scr, &wh.screen_palette(), assets.use_hd);
+                let answer = match walk_script.as_deref().and_then(|s| script_click(s, frame)) {
+                    Some(at) => d.click(at).map(|i| if i == 0 { dialog::Answer::Yes } else { dialog::Answer::No }),
+                    None => d.update(&scr),
+                };
+                if let Some(prefix) = &walk_shot {
+                    frame += 1;
+                    if frame % 6 == 0 {
+                        get_screen_data().export_png(&format!("{prefix}_{:04}.png", frame / 6));
+                    }
+                    if frame >= walk_frames(walk_script.as_deref().unwrap_or("")) {
+                        break;
+                    }
+                }
+                match answer {
+                    // "Yes": the game is saved (not yet) and the program ends
+                    Some(dialog::Answer::Yes) => break,
+                    Some(_) => exit_dialog = None,
+                    None => {}
+                }
+                next_frame().await;
+                continue;
+            }
             let request = wh.puzzle_request.take().map(Some).or_else(|| is_key_pressed(KeyCode::P).then_some(None));
             if let Some(door) = request {
                 if let Some((t, n)) = book.choose(&mut puzzle_rng, playable) {
@@ -411,7 +447,8 @@ async fn main() {
                 continue;
             }
             if is_key_pressed(KeyCode::Escape) {
-                break;
+                // 0x1b in each screen's key table: 0x421, 4106:00b2
+                wh.exit_request = true;
             }
             if is_key_pressed(KeyCode::V) {
                 warehouse = None;

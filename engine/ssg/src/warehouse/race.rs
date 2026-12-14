@@ -743,9 +743,7 @@ impl Warehouse {
                 self.status.redraw();
             }
             Sign::TechCenter => self.open_tech(assets),
-            Sign::Exit => {
-                self.message = Some(("Press Esc to quit.".into(), 3 * 36));
-            }
+            Sign::Exit => self.exit_request = true,
         }
     }
 

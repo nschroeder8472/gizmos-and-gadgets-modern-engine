@@ -197,6 +197,8 @@ pub struct Warehouse {
     area_colors: [u8; 15],
     /// The Technology Center's sign-in spot was clicked: back to the sign-in screen.
     pub sign_out: bool,
+    /// The race board's exit sign was clicked: the exit dialog opens.
+    pub exit_request: bool,
     /// Morty's vehicle in this area.
     morty_parts: Vec<u16>,
     /// DS:0x4596: per building, the best level won (-1 none).
@@ -360,6 +362,7 @@ impl Warehouse {
             tech: None,
             area_colors: [0; 15],
             sign_out: false,
+            exit_request: false,
             morty_parts: Vec::new(),
             races_won: 0,
             best: { let mut b = [-1i8; 3]; b[(level / 5).min(2)] = (level % 5) as i8 - 1; b },
@@ -1167,6 +1170,14 @@ impl Warehouse {
         }
         let frames = assets.frame_indices(id);
         frames.get(frame).or(frames.first()).map(|&s| PicRef { id, sub: Some(s as u16) })
+    }
+
+    /// The palette of what is on screen, for a message box over it.
+    pub fn screen_palette(&self) -> Palette {
+        self.tech_palette()
+            .or_else(|| self.in_race().then(|| self.race_palette()).flatten())
+            .or_else(|| self.station_palette())
+            .unwrap_or_else(|| self.palette.clone())
     }
 
     pub fn draw(&mut self, assets: &mut Assets, scr: &Screen) {

@@ -189,6 +189,10 @@ impl Warehouse {
         self.start_music(assets);
     }
 
+    pub(super) fn tech_palette(&self) -> Option<Palette> {
+        self.tech.as_ref().map(|t| t.palette.clone())
+    }
+
     pub(super) fn draw_tech(&mut self, assets: &mut Assets, scr: &Screen) {
         let Some(tech) = self.tech.as_ref() else { return };
         let pal = tech.palette.clone();
