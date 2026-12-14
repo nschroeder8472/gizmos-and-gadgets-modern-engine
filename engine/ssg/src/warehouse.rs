@@ -351,12 +351,12 @@ impl Warehouse {
             }
             v
         };
-        // Chimps of the first three levels of a building, then the other kind (the Win32
-        // build picks its chimp resources by level in building the same way).
+        // Chimps of the first three levels of a building (DS:0x44 < 3), then the other kind
+        // (`2a80:051e`, `2a80:0635`).
         let chimp_set = if level % 5 < 3 {
-            [(ViewKind::Large, 0x103b, 0x103d), (ViewKind::Small, 0x103c, 0x103e)]
-        } else {
             [(ViewKind::Large, 0x103f, 0x1041), (ViewKind::Small, 0x1040, 0x1042)]
+        } else {
+            [(ViewKind::Large, 0x103b, 0x103d), (ViewKind::Small, 0x103c, 0x103e)]
         };
         let chimp_views = load_views(assets, chimp_set);
         let banana_views = load_views(assets, [(ViewKind::Large, 0x1037, 0x1035), (ViewKind::Small, 0x1038, 0x1036)]);
@@ -932,6 +932,20 @@ impl Warehouse {
         }
     }
 
+    /// Test hook: moves the first chimp to this room, walking left from `x` on `floor`.
+    pub fn place_chimp(&mut self, floor: i32, x: i32) {
+        let Some(kind) = self.view().map(|v| v.kind) else { return };
+        let room = self.room;
+        if let Some(c) = self.chimps.first_mut() {
+            c.room = room;
+            c.e.x = x;
+            c.e.y = kind.floor_y(floor);
+            c.e.floor = floor;
+            c.e.y_set = false;
+            c.e.set(chimp::WALK_L);
+        }
+    }
+
     /// Advances the game by real time `dt`, in original game frames.
     pub fn update(&mut self, assets: &mut Assets, input: Input, dt: f64) {
         self.clock += dt;
@@ -981,9 +995,14 @@ impl Warehouse {
                 p.script = v.script.clone();
             }
         }
-        if let (Some(room), Some(kind)) = (self.current().cloned(), self.view().map(|v| v.kind)) {
-            self.chimps_frame(&room, kind);
+        let chimps_here = self.chimps.iter().filter(|c| c.room == self.room).count();
+        self.chimps_frame();
+        if let Some(kind) = self.view().map(|v| v.kind) {
             self.bananas_frame(kind);
+        }
+        // a chimp coming or going changes the music's layers (2a80:032f, 1622:0411)
+        if self.chimps.iter().filter(|c| c.room == self.room).count() != chimps_here {
+            self.room_music(assets);
         }
         self.player = Some(p);
     }
@@ -1437,26 +1456,35 @@ impl Warehouse {
     }
 
     /// Runs the chimps in the shown room; chimps elsewhere wait where they are.
-    fn chimps_frame(&mut self, room: &Room, kind: ViewKind) {
+    /// Every chimp moves each frame, in whatever room it is (`process_all_actors`): its
+    /// collision flags (`1adb:03b0`, with the banana as its entity list), its think
+    /// (`2a80:0112`), then its script.
+    fn chimps_frame(&mut self) {
         self.safe_frames = self.safe_frames.saturating_sub(1);
-        let Some(view) = Self::entity_view(&self.chimp_views, kind) else { return };
-        let script = view.script.clone();
+        let Some(area) = self.area.clone() else { return };
         let here = self.room;
         let tables = self.chimp_tables.clone();
         let mut chimps = std::mem::take(&mut self.chimps);
         for c in chimps.iter_mut() {
-            if c.room != here {
-                continue;
-            }
+            let r = c.room;
+            let Some(room) = area.rooms.get(r) else { continue };
+            let kind = ViewKind::of(room);
+            let Some(script) = Self::entity_view(&self.chimp_views, kind).map(|v| v.script.clone()) else { continue };
             if !Rc::ptr_eq(&c.e.script, &script) {
                 c.e.script = script.clone();
             }
-            // 1adb:03b0, then 2a80:0112
-            let touch = Self::touches(room, &self.packages[here], &c.e);
-            if let Some(next) = chimp_think(c, &tables, room, &self.packages[here], touch.flags, &mut self.rng) {
+            let no_packages = Vec::new();
+            let packages = self.packages.get(r).unwrap_or(&no_packages);
+            let mut touch = Self::touches(room, packages, &c.e);
+            if r == here && c.e.collides {
+                if let Some(b) = self.bananas.iter().find(|b| b.e.collides && b.e.floor == c.e.floor && overlap(&c.e, &b.e, 0)) {
+                    touch.flags |= if b.e.script.states.get(b.e.state).is_some_and(|s| s.direction < 0) { coll::CHIMP_LEFT } else { coll::CHIMP_RIGHT };
+                }
+            }
+            if let Some(next) = chimp_think(c, &tables, room, packages, touch.flags, &mut self.rng) {
                 let usable = script.states.get(next).is_some_and(|s| !matches!(s.ops.as_slice(), [tlc::eseq::EOp::Cmd { cmd: tlc::eseq::cmd::END, .. }]));
                 if usable && next != c.e.state {
-                    chimp_enter(c, room, kind, next, &touch, &self.packages[here]);
+                    chimp_enter(c, room, kind, next, &touch, packages);
                 }
             }
             c.e.step();
@@ -1477,10 +1505,17 @@ impl Warehouse {
                 }
             }
             for event in std::mem::take(&mut c.e.events) {
+                if event == Event::BananaGone {
+                    // END_BANANA_C: the chimp has the banana
+                    let hit = self.bananas.iter().position(|b| b.e.floor == c.e.floor && overlap(&c.e, &b.e, 0));
+                    if r == here && !self.bananas.is_empty() {
+                        self.bananas.remove(hit.unwrap_or(0));
+                    }
+                }
                 if event == Event::PickUp {
                     if let Some((x, f)) = c.target.take() {
-                        if let Some(i) = self.packages[here].iter().position(|k| k.x == x && k.floor == f) {
-                            let k = self.packages[here].remove(i);
+                        if let Some(i) = self.packages[r].iter().position(|k| k.x == x && k.floor == f) {
+                            let k = self.packages[r].remove(i);
                             if std::env::var_os("SSG_TRACE_STATES").is_some() {
                                 eprintln!("chimp picked up package {} at x {} floor {}", k.part, k.x, k.floor);
                             }
@@ -1492,14 +1527,14 @@ impl Warehouse {
                         }
                     }
                 }
-                if event == Event::AnimateObject {
+                if event == Event::AnimateObject && r == here {
                     if let Some(o) = c.using.and_then(|i| self.objects.get_mut(i)) {
                         *o = ObjectAnim { pos: 0, timer: 0, playing: true };
                     }
                 }
                 if event == Event::DropPart {
                     if let Some(part) = c.held.take() {
-                        self.drop_package(here, c.e.center_x(), c.e.floor, part);
+                        self.drop_package(r, c.e.center_x(), c.e.floor, part);
                     }
                 }
                 if event == Event::Transition {
@@ -1515,11 +1550,10 @@ impl Warehouse {
                         }
                         Some(Pending::Puzzle { door, .. }) => {
                             // 2a80:032f: out of the door's other end, and no door for a while
-                            let (r, d) = self.partner_door(here, door).unwrap_or((here, door));
-                            let to = self.area.as_ref().and_then(|a| a.rooms.get(r)).cloned();
-                            if let Some((to, o)) = to.as_ref().and_then(|t| t.statics.get(d).map(|o| (t, o))) {
+                            let (to_room, d) = self.partner_door(r, door).unwrap_or((r, door));
+                            if let Some((to, o)) = area.rooms.get(to_room).and_then(|t| t.statics.get(d).map(|o| (t, o))) {
                                 let k = ViewKind::of(to);
-                                c.room = r;
+                                c.room = to_room;
                                 c.e.x = o.gfx.x as i32 + if k == ViewKind::Large { 10 } else { 4 };
                                 c.e.floor = k.floor_of_rect(o.coll.y);
                                 c.e.y = k.floor_y(c.e.floor);
@@ -1538,7 +1572,6 @@ impl Warehouse {
 
     /// Bananas fly, land, and stop a chimp they hit (it sits down to eat).
     fn bananas_frame(&mut self, kind: ViewKind) {
-        let here = self.room;
         let mut keep = Vec::new();
         for mut b in std::mem::take(&mut self.bananas) {
             if b.e.y_set {
@@ -1546,16 +1579,7 @@ impl Warehouse {
                 b.e.y_set = false;
             }
             b.e.step();
-            let mut gone = b.e.events.drain(..).any(|e| e == Event::BananaGone);
-            if !gone && b.e.collides {
-                if let Some(c) = self.chimps.iter_mut().find(|c| {
-                    c.room == here && c.e.collides && c.e.floor == b.e.floor && chimp::on_floor(c.e.state) && overlap(&c.e, &b.e, 0)
-                }) {
-                    c.e.set(if c.e.facing_left() || c.e.state == chimp::IDLE_L { chimp::EAT_L } else { chimp::EAT_R });
-                    c.pending = None;
-                    gone = true;
-                }
-            }
+            let gone = b.e.events.drain(..).any(|e| e == Event::BananaGone);
             if !gone {
                 keep.push(b);
             }

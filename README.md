@@ -170,13 +170,15 @@ Levels are the game's 15 areas (three buildings, five levels each); DS:0x9e8 giv
 area's map. DS:0x1bae holds a far pointer per area to its chimp list (count, then starting
 room of each chimp: 2 chimps in a building's first level up to 10 in its fifth). As in the
 Win32 build, each chimp starts on a random floor at the left or right side; the first three
-levels of a building use chimp frames 103b/103c with scripts 103d/103e, the others
-103f/1040 with 1041/1042. Bananas use frames 1037/1038 and scripts 1035/1036; the player's
+levels of a building (DS:0x44 < 3) use chimp frames 103f/1040 with scripts 1041/1042, the
+others 103b/103c with 103d/103e (`2a80:051e`, `2a80:0635`). Bananas use frames 1037/1038 and scripts 1035/1036; the player's
 THROW_BANANA command gives the banana's script state and x offset.
 
-Only chimps in the shown room move. Each game frame a chimp's next state comes from the
-game's chimp tables (`2a80:0112`), after its collision flags are gathered as the player's
-are (`1adb:03b0`):
+Every chimp moves each game frame, in whatever room it is, as all entities do in the
+original (`process_all_actors`); a chimp coming into or leaving the shown room changes the
+music's layers. Each frame a chimp's next state comes from the game's chimp tables
+(`2a80:0112`), after its collision flags are gathered as the player's are (`1adb:03b0`;
+its entity list is the banana, 0x1000 when the banana flies left, 0x2000 right):
 - DS:0x1d2e, per state, random choices: a header (word 0 -2: keep the state; word 3 the
   count, word 4 the default next state), then 6-word entries `dx, mask, unused,
   probability in 1000, next state, disabled`. An entry probes the chimp's frame stretched
@@ -190,13 +192,13 @@ are (`1adb:03b0`):
 - A chimp carrying something does not pick up (28/29 become walking).
 - DS:0x1f10, per state chosen, a flag table like the player's (only entries without keys
   count): holes (26/27, or 32/33 into the room below), vents (36/37), paddles (40/41),
-  a trampoline under a fall (38/39), a banana (30/31).
+  a trampoline under a fall (38/39), a banana (30/31: it sits to eat, drops what it
+  carries, and its END_BANANA_C takes the banana away).
 - Walking into a wall (the obstacle lists) turns the chimp round (10/11).
-The second chimp kind (scripts 103e/1042) has the vent, trampoline and paddle states
-36-41; the first (103d/1041) has 36 states, and leaves 13-15 and 17-19 empty. The engine
-does not enter a state the chimp's script lacks or leaves empty.
-A chimp touching the player knocks it over (see the player's tables). A banana hitting a
-chimp makes it sit and eat (states 30/31; the engine's own check).
+The six-floor room scripts (103e/1042) have the vent, trampoline and paddle states 36-41;
+the three-floor ones (103d/1041) have 36 states, and all leave some of 13-15 and 17-19
+empty. The engine does not enter a state the chimp's script lacks or leaves empty.
+A chimp touching the player knocks it over (see the player's tables).
 
 ## Parts
 

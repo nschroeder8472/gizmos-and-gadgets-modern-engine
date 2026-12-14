@@ -16,6 +16,7 @@
 //! SSG_SHOT_WALK=<prefix> plays the key script SSG_WALK (e.g. "R60 r40 J20 L60": R/L walk,
 //! r/l run, J jump, U up, D down, T throw, W wait, Mx,y a click for one frame; numbers are game frames) in room SSG_WALK_ROOM
 //! ("area,room", 0-based; areas are building * 5 + level), optionally standing at SSG_WALK_AT ("floor,x"), carrying the first SSG_GIVE_PARTS parts (SSG_RACE=best or worst: straight into the race with a built vehicle), saving every 6th frame;
+//! SSG_CHIMP_AT ("floor,x") moves the level's first chimp there, walking left;
 //! SSG_TRACE_STATES=1 prints every player state change;
 //! SSG_TECH="b0,b1,b2" (with SSG_SHOT_WALK) opens the Technology Center with those best levels won;
 //! SSG_EXIT (with SSG_SHOT_WALK) opens the exit dialog after 30 frames;
@@ -191,6 +192,9 @@ async fn main() {
         }
         if let Some((f, x)) = std::env::var("SSG_WALK_AT").ok().and_then(|v| v.split_once(',').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?)))) {
             wh.place_player(f, x);
+        }
+        if let Some((f, x)) = std::env::var("SSG_CHIMP_AT").ok().and_then(|v| v.split_once(',').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?)))) {
+            wh.place_chimp(f, x);
         }
         warehouse = Some(wh);
     }
