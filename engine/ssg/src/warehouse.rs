@@ -899,7 +899,7 @@ impl Warehouse {
             let mut e = Player::new(view.script.clone(), x, Self::chimp_y(self.level, kind, floor), chimp::FORWARD);
             e.floor = floor;
             e.y_set = false;
-            self.chimps.push(Chimp { e, room, pending: None, held: None, target: None, door_timer: -1, wall: 0, found: None, using: None });
+            self.chimps.push(Chimp { e, room, pending: None, held: None, target: None, door_timer: -1, wall: 0, found: None, using: None, last_vent: None });
         }
     }
 
@@ -1482,7 +1482,9 @@ impl Warehouse {
         let here = self.room;
         let tables = self.chimp_tables.clone();
         let mut chimps = std::mem::take(&mut self.chimps);
-        for c in chimps.iter_mut() {
+        let trace = std::env::var_os("SSG_TRACE_CHIMPS").is_some();
+        for (ci, c) in chimps.iter_mut().enumerate() {
+            let before = c.e.state;
             let r = c.room;
             let Some(room) = area.rooms.get(r) else { continue };
             let kind = ViewKind::of(room);
@@ -1498,9 +1500,22 @@ impl Warehouse {
                     touch.flags |= if b.e.script.states.get(b.e.state).is_some_and(|s| s.direction < 0) { coll::CHIMP_LEFT } else { coll::CHIMP_RIGHT };
                 }
             }
+            if let Some((_, _, left)) = c.last_vent.as_mut() {
+                *left = left.saturating_sub(1);
+            }
             if let Some(next) = chimp_think(c, &tables, room, packages, touch.flags, &mut self.rng) {
                 let usable = script.states.get(next).is_some_and(|s| !matches!(s.ops.as_slice(), [tlc::eseq::EOp::Cmd { cmd: tlc::eseq::cmd::END, .. }]));
-                if usable && next != c.e.state {
+                // the engine's own rule: not the same vent again straight away
+                let vent = match touch.object {
+                    Some(CollRef::Animated(i)) => Some(i),
+                    _ => c.found,
+                };
+                let resting = matches!(next, chimp::VENT_L | chimp::VENT_R)
+                    && matches!((c.last_vent, vent), (Some((vr, vi, left)), Some(v)) if vr == r && vi == v && left > 0);
+                if usable && next != c.e.state && !resting {
+                    if matches!(next, chimp::VENT_L | chimp::VENT_R) {
+                        c.last_vent = vent.map(|v| (r, v, VENT_REST));
+                    }
                     chimp_enter(c, room, kind, next, &touch, packages);
                 }
             }
@@ -1511,6 +1526,9 @@ impl Warehouse {
             }
             if chimp::on_floor(c.e.state) {
                 c.e.y = Self::chimp_y(self.level, kind, c.e.floor);
+            }
+            if trace && c.e.state != before {
+                eprintln!("chimp {ci} room {r} {before} -> {} x {} floor {}", c.e.state, c.e.x, c.e.floor);
             }
             // walls hold the chimp back; its think turns it round (word 0x19). Only a wall
             // on the side it moves to stops it, so one that starts inside a wall (x 300 is
@@ -1637,6 +1655,9 @@ mod chimp {
     pub const FALL_OUT_R: usize = 33;
     pub const FALL_IN_L: usize = 34;
     pub const FALL_IN_R: usize = 35;
+    /// Up a vent (six-floor room scripts only).
+    pub const VENT_L: usize = 36;
+    pub const VENT_R: usize = 37;
     /// Into an open puzzle door, and out of its other end.
     pub const INTO_DOOR: usize = 20;
     pub const OUT_OF_DOOR: usize = 21;
@@ -1646,6 +1667,13 @@ mod chimp {
         matches!(s, FORWARD | WALK_L | WALK_R | IDLE_L | IDLE_R | 8 | 9 | TURN_TO_R | TURN_TO_L | EAT_L | EAT_R)
     }
 }
+
+/// Frames before a chimp may ride the vent it last rode again. Not in the original, whose
+/// tables send a chimp into any vent it touches: where a vent's hole leads only to a
+/// ledge closed by a pillar (the third building's last levels), a chimp would ride up,
+/// fall back beside the vent and ride up again for ever. Resting from the vent lets it
+/// walk across and on.
+const VENT_REST: u32 = 300;
 
 /// Frames before a chimp out of a puzzle door may take one again (`2a80:032f`).
 const CHIMP_DOOR_WAIT: i32 = 0x2da;
@@ -1670,6 +1698,9 @@ struct Chimp {
     /// one it uses.
     found: Option<usize>,
     using: Option<usize>,
+    /// The vent it last rode (room, object) and the frames before it may ride it again.
+    /// Not in the original: see `VENT_REST`.
+    last_vent: Option<(usize, usize, u32)>,
 }
 
 struct Banana {

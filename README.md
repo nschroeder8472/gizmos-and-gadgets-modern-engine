@@ -206,6 +206,11 @@ its entity list is the banana, 0x1000 when the banana flies left, 0x2000 right):
   is the player's floor y. Aligning to the collision box instead (6 pixels further right)
   set chimps down after a vent ride on the edge of the hole they came up through, and they
   fell back and rode up again for ever.
+- Not in the original: a chimp does not ride the vent it last rode again for 300 frames.
+  The tables send a chimp into any vent it touches, and where a vent's hole leads only to
+  a ledge closed by a pillar (the third building's last levels) a chimp would ride up,
+  fall back beside the vent and ride up again 20-40 times in a row; resting from that
+  vent lets it walk across and on.
 The six-floor room scripts (103e/1042) have the vent, trampoline and paddle states 36-41;
 the three-floor ones (103d/1041) have 36 states, and all leave some of 13-15 and 17-19
 empty. The engine does not enter a state the chimp's script lacks or leaves empty.

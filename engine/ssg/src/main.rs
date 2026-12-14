@@ -18,6 +18,7 @@
 //! ("area,room", 0-based; areas are building * 5 + level), optionally standing at SSG_WALK_AT ("floor,x"), carrying the first SSG_GIVE_PARTS parts (SSG_RACE=best or worst: straight into the race with a built vehicle), saving every 6th frame;
 //! SSG_CHIMP_AT ("floor,x") moves the level's first chimp there, walking left;
 //! SSG_TRACE_STATES=1 prints every player state change;
+//! SSG_TRACE_CHIMPS=1 prints every chimp state change with the chimp's number and room;
 //! SSG_TECH="b0,b1,b2" (with SSG_SHOT_WALK) opens the Technology Center with those best levels won;
 //! SSG_EXIT (with SSG_SHOT_WALK) opens the exit dialog after 30 frames;
 //! SSG_SUSPEND=<frame> (with SSG_SHOT_WALK) quits the level through a saved record at that frame and resumes it;

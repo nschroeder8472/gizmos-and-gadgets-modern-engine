@@ -205,6 +205,7 @@ impl Warehouse {
             c.wall = 0;
             c.using = None;
             c.found = None;
+            c.last_vent = None;
             c.door_timer = a[actor::TIMER] as i32;
             // 1834:0b95: the chimp goes on in its saved state, from its saved step. What the
             // state needs (a door's room, a hole, a package) is found again as on entering it.
