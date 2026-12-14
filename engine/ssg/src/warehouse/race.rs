@@ -669,6 +669,7 @@ impl Warehouse {
 
     /// The board's music ended: the rank message or help, then the signs.
     fn board_over(&mut self, assets: &mut Assets) {
+        self.save_request = true;
         let Some(race) = self.race.as_mut() else { return };
         race.stage = Stage::Signs;
         if race.won {

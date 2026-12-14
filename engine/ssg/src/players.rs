@@ -5,10 +5,13 @@
 //! 0x08 99 slots of 0x16 bytes: name[16] (NUL padded), i16 level, i16 state, u16 record
 //! ```
 //! `state < 0` marks a name that has been typed but whose game record is not created yet.
-//! The original keeps each player's progress after this table; the engine does not read
-//! that part yet and preserves it when saving.
+//! The slot is a copy of the start of the player's record (DS:0x4562), so `level` and
+//! `state` are the low and high words of the score. The records follow the table, 0x16bd
+//! bytes each (see [`crate::save`]).
 
 use std::path::{Path, PathBuf};
+
+use crate::save::{fresh_record, RECORD_SIZE};
 
 pub const MAX_PLAYERS: usize = 99;
 const HEADER: usize = 8;
@@ -104,6 +107,23 @@ impl Roster {
         (0..MAX_PLAYERS as u16).filter(|r| !used.contains(r)).nth(slot - self.players.len()).unwrap_or(slot as u16)
     }
 
+    /// The saved record `r`, if the file has it.
+    pub fn record(&self, r: u16) -> Option<Vec<u8>> {
+        let o = r as usize * RECORD_SIZE;
+        self.tail.get(o..o + RECORD_SIZE).map(|s| s.to_vec())
+    }
+
+    /// Stores record `r`; records missing before it are created fresh (`2caa` writes all 99).
+    pub fn set_record(&mut self, r: u16, d: &[u8]) {
+        let o = r as usize * RECORD_SIZE;
+        while self.tail.len() < o + RECORD_SIZE {
+            let n = (self.tail.len() / RECORD_SIZE) as u16;
+            self.tail.truncate(n as usize * RECORD_SIZE);
+            self.tail.extend_from_slice(&fresh_record(n));
+        }
+        self.tail[o..o + RECORD_SIZE].copy_from_slice(&d[..RECORD_SIZE]);
+    }
+
     pub fn next_record(&self) -> u16 {
         (0..MAX_PLAYERS as u16).find(|r| !self.players.iter().any(|p| p.record == *r)).unwrap_or(0)
     }
@@ -130,6 +150,19 @@ impl Roster {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn records_follow_the_table() {
+        let mut r = Roster { players: Vec::new(), tail: Vec::new(), path: PathBuf::from("x") };
+        let mut d = fresh_record(2);
+        d[0] = b'Z';
+        r.set_record(2, &d);
+        assert_eq!(r.tail.len(), 3 * RECORD_SIZE);
+        assert_eq!(r.record(0), Some(fresh_record(0)));
+        let back = Roster::parse(&r.to_bytes(), PathBuf::from("x")).unwrap();
+        assert_eq!(back.record(2), Some(d));
+        assert_eq!(back.record(3), None);
+    }
 
     #[test]
     fn roundtrip() {

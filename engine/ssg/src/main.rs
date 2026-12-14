@@ -47,6 +47,7 @@ mod puzzle_screen;
 mod puzzle_ui;
 mod puzzles;
 mod recolor;
+mod save;
 mod screen;
 mod signin;
 mod simple;
@@ -273,6 +274,15 @@ async fn main() {
                     signin = None;
                     let mut wh = Warehouse::new(&mut assets, 0, 1);
                     wh.player_name = p.name.clone();
+                    // 2b5a:0198: the player's saved game
+                    let counts = assets.exe.puzzle_counts().unwrap_or_default();
+                    book = puzzles::Book::new(&counts);
+                    let roster = players::Roster::load(&players::save_dir());
+                    if let Some(g) = roster.record(p.record).and_then(|d| save::SaveGame::parse(&d, &counts)) {
+                        wh.restore(&g);
+                        wh.player_name = p.name.clone();
+                        book.restore(&g.puzzles);
+                    }
                     player = Some(p.name);
                     // state 2 returns to state 3: the Technology Center
                     wh.open_tech(&mut assets);
@@ -329,6 +339,9 @@ async fn main() {
             if exit_shot && frame == 30 && exit_dialog.is_none() {
                 wh.exit_request = true;
             }
+            if std::mem::take(&mut wh.save_request) {
+                save_progress(wh, &book);
+            }
             if std::mem::take(&mut wh.exit_request) {
                 exit_dialog = dialog::Dialog::yes_no(&assets, dialog::EXIT);
             }
@@ -349,8 +362,11 @@ async fn main() {
                     }
                 }
                 match answer {
-                    // "Yes": the game is saved (not yet) and the program ends
-                    Some(dialog::Answer::Yes) => break,
+                    // "Yes": the game is saved and the program ends
+                    Some(dialog::Answer::Yes) => {
+                        save_progress(wh, &book);
+                        break;
+                    }
                     Some(_) => exit_dialog = None,
                     None => {}
                 }
@@ -441,6 +457,7 @@ async fn main() {
                 }
             }
             if wh.sign_out {
+                save_progress(wh, &book);
                 warehouse = None;
                 signin = Some(SignIn::new(&mut assets));
                 next_frame().await;
@@ -530,6 +547,26 @@ fn walk_frames(script: &str) -> u32 {
 }
 
 /// A click of a walk script ("Mx,y", one frame) at a given game frame.
+/// `2b5a:01ea`: writes the player's progress into their record in `players.dat`.
+fn save_progress(wh: &Warehouse, book: &puzzles::Book) {
+    // captures never touch the player's saves
+    if wh.player_name.is_empty() || std::env::vars().any(|(k, _)| k.starts_with("SSG_SHOT")) {
+        return;
+    }
+    let mut roster = players::Roster::load(&players::save_dir());
+    let Some(i) = roster.players.iter().position(|p| p.name.eq_ignore_ascii_case(&wh.player_name)) else { return };
+    let record = roster.players[i].record;
+    let mut d = roster.record(record).unwrap_or_else(|| save::fresh_record(record));
+    wh.to_save(record, book.solved().to_vec()).write(&mut d);
+    roster.set_record(record, &d);
+    // the slot repeats the record's start: the score's two words
+    roster.players[i].level = wh.score as u16 as i16;
+    roster.players[i].state = (wh.score >> 16) as i16;
+    if let Err(e) = roster.save() {
+        eprintln!("players.dat: {e}");
+    }
+}
+
 fn script_click(script: &str, frame: u32) -> Option<Vec2> {
     let mut t = 0;
     for tok in script.split_whitespace() {

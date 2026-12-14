@@ -185,6 +185,8 @@ impl Warehouse {
         }
         let level = building * AREAS_PER_BUILDING + (self.best[building] + 1).max(0) as usize;
         self.set(assets, level, 1);
+        self.chosen = true;
+        self.save_request = true;
         self.spawn_player();
         self.start_music(assets);
     }

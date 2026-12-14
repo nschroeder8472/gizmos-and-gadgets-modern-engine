@@ -199,6 +199,10 @@ pub struct Warehouse {
     pub sign_out: bool,
     /// The race board's exit sign was clicked: the exit dialog opens.
     pub exit_request: bool,
+    /// Progress worth saving was made (a race ended, a building was chosen).
+    pub save_request: bool,
+    /// A building was chosen in the Technology Center (DS:0x4592 >= 0).
+    chosen: bool,
     /// Morty's vehicle in this area.
     morty_parts: Vec<u16>,
     /// DS:0x4596: per building, the best level won (-1 none).
@@ -363,6 +367,8 @@ impl Warehouse {
             area_colors: [0; 15],
             sign_out: false,
             exit_request: false,
+            save_request: false,
+            chosen: false,
             morty_parts: Vec::new(),
             races_won: 0,
             best: { let mut b = [-1i8; 3]; b[(level / 5).min(2)] = (level % 5) as i8 - 1; b },
@@ -769,6 +775,7 @@ impl Warehouse {
             fresh.score = self.score;
             fresh.races_won = self.races_won;
             fresh.area_colors = self.area_colors;
+            fresh.chosen = self.chosen;
             for (b, old) in fresh.best.iter_mut().zip(self.best) {
                 *b = (*b).max(old);
             }
@@ -1170,6 +1177,31 @@ impl Warehouse {
         }
         let frames = assets.frame_indices(id);
         frames.get(frame).or(frames.first()).map(|&s| PicRef { id, sub: Some(s as u16) })
+    }
+
+    /// The player's progress for their saved record.
+    pub fn to_save(&self, record: u16, puzzles: Vec<Vec<bool>>) -> crate::save::SaveGame {
+        crate::save::SaveGame {
+            name: self.player_name.clone(),
+            score: self.score,
+            record,
+            building: if self.chosen { (self.level / 5) as i16 } else { -1 },
+            level: if self.chosen { (self.level % 5) as i16 } else { 0 },
+            best: self.best,
+            puzzles,
+            races_won: self.races_won,
+            area_colors: self.area_colors,
+        }
+    }
+
+    /// `2b5a:0198`: a saved game's score, races and colours.
+    pub fn restore(&mut self, g: &crate::save::SaveGame) {
+        self.player_name = g.name.clone();
+        self.score = g.score;
+        self.best = g.best;
+        self.races_won = g.races_won;
+        self.area_colors = g.area_colors;
+        self.chosen = g.building >= 0;
     }
 
     /// The palette of what is on screen, for a message box over it.

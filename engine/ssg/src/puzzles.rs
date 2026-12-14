@@ -83,6 +83,20 @@ impl Book {
         Book { solved: TYPES.iter().enumerate().map(|(i, _)| vec![false; counts.get(i).copied().unwrap_or(0) as usize]).collect() }
     }
 
+    /// Per type, which puzzles are solved (for saving).
+    pub fn solved(&self) -> &[Vec<bool>] {
+        &self.solved
+    }
+
+    /// Takes over a saved game's solved puzzles, as far as the types have puzzles.
+    pub fn restore(&mut self, saved: &[Vec<bool>]) {
+        for (mine, theirs) in self.solved.iter_mut().zip(saved) {
+            for (m, &t) in mine.iter_mut().zip(theirs) {
+                *m = t;
+            }
+        }
+    }
+
     pub fn mark_solved(&mut self, t: PuzzleType, n: usize) {
         if let Some(s) = self.solved.get_mut(t as usize).and_then(|v| v.get_mut(n)) {
             *s = true;

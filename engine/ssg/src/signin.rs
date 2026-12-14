@@ -9,6 +9,7 @@ use tlc::{Palette, PaletteFragment, ResourceId};
 
 use crate::assets::{Assets, PicRef};
 use crate::players::{save_dir, Player, Roster, MAX_NAME, MAX_PLAYERS};
+use crate::save::fresh_record;
 use crate::screen::Screen;
 use crate::text::Text;
 
@@ -196,8 +197,12 @@ impl SignIn {
         let p = &mut self.roster.players[i];
         p.name = name;
         if p.state < 0 {
+            // 2caa: a new player's record (2b5a:0000), written at once (2b5a:01ea)
             p.state = 0;
             p.level = 0;
+            let (record, mut d) = (p.record, fresh_record(p.record));
+            d[..p.name.len().min(MAX_NAME)].copy_from_slice(&p.name.as_bytes()[..p.name.len().min(MAX_NAME)]);
+            self.roster.set_record(record, &d);
         }
         self.typing = None;
         if let Err(e) = self.roster.save() {
