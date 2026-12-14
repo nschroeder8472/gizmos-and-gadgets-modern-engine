@@ -870,8 +870,22 @@ impl Warehouse {
         self.area.as_ref()?.rooms.get(room).map(ViewKind::of)
     }
 
-    /// Places the area's chimps as the original does: each listed room gets one on a
-    /// random floor, at the left or right side.
+    /// A chimp's y on a floor (`2a80:0784`): the first three levels' chimps (frames 103f)
+    /// stand 28 + 52 x floor in a three-floor room and 15 + 26 x floor in a six-floor one,
+    /// the others (103b) 24 and 14.
+    fn chimp_y(level: usize, kind: ViewKind, floor: i32) -> i32 {
+        let early = level % 5 < 3;
+        match (kind, early) {
+            (ViewKind::Large, true) => 28 + 52 * floor,
+            (ViewKind::Large, false) => 24 + 52 * floor,
+            (ViewKind::Small, true) => 15 + 26 * floor,
+            (ViewKind::Small, false) => 14 + 26 * floor,
+        }
+    }
+
+    /// Places the area's chimps as the original does (`2a80:0784`): each listed room gets
+    /// one on a random floor, facing forward at x 10 or 300 (even odds); its first think
+    /// then sends it left or right.
     fn place_chimps(&mut self, assets: &mut Assets) {
         self.chimps.clear();
         let rooms = assets.exe.chimp_rooms(self.level).unwrap_or_default();
@@ -881,9 +895,8 @@ impl Warehouse {
             let Some(view) = Self::entity_view(&self.chimp_views, kind) else { continue };
             let floors = if kind == ViewKind::Large { 3 } else { 6 };
             let floor = (self.rng.next() % floors) as i32;
-            let left_side = self.rng.next() % 100 < 50;
-            let (x, state) = if left_side { (8, chimp::WALK_R) } else { (240, chimp::WALK_L) };
-            let mut e = Player::new(view.script.clone(), x, kind.floor_y(floor), state);
+            let x = if self.rng.next() % 100 < 50 { 10 } else { 300 };
+            let mut e = Player::new(view.script.clone(), x, Self::chimp_y(self.level, kind, floor), chimp::FORWARD);
             e.floor = floor;
             e.y_set = false;
             self.chimps.push(Chimp { e, room, pending: None, held: None, target: None, door_timer: -1, wall: 0, found: None, using: None });
@@ -939,7 +952,7 @@ impl Warehouse {
         if let Some(c) = self.chimps.first_mut() {
             c.room = room;
             c.e.x = x;
-            c.e.y = kind.floor_y(floor);
+            c.e.y = Self::chimp_y(self.level, kind, floor);
             c.e.floor = floor;
             c.e.y_set = false;
             c.e.set(chimp::WALK_L);
@@ -1493,7 +1506,7 @@ impl Warehouse {
                 c.e.y_set = false;
             }
             if chimp::on_floor(c.e.state) {
-                c.e.y = kind.floor_y(c.e.floor);
+                c.e.y = Self::chimp_y(self.level, kind, c.e.floor);
             }
             // walls hold the chimp back; its think turns it round (word 0x19)
             c.wall = 0;
@@ -1556,7 +1569,7 @@ impl Warehouse {
                                 c.room = to_room;
                                 c.e.x = o.gfx.x as i32 + if k == ViewKind::Large { 10 } else { 4 };
                                 c.e.floor = k.floor_of_rect(o.coll.y);
-                                c.e.y = k.floor_y(c.e.floor);
+                                c.e.y = Self::chimp_y(self.level, k, c.e.floor);
                                 c.e.y_set = false;
                             }
                             c.e.set(chimp::OUT_OF_DOOR);

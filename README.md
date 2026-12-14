@@ -168,8 +168,13 @@ Enter throws a banana (farther while running). SSG_TRACE_KEYS=1 prints each look
 
 Levels are the game's 15 areas (three buildings, five levels each); DS:0x9e8 gives each
 area's map. DS:0x1bae holds a far pointer per area to its chimp list (count, then starting
-room of each chimp: 2 chimps in a building's first level up to 10 in its fifth). As in the
-Win32 build, each chimp starts on a random floor at the left or right side; the first three
+room of each chimp: 2 chimps in a building's first level up to 10 in its fifth). Each chimp
+starts (`2a80:0784`) on a random floor of its room (0-2 in a three-floor room, 0-5 in a
+six-floor one), facing forward (state 0) at x 10 or 300 with even odds; its first think
+picks left or right. Its y is 28 + 52 x floor (three floors) or 15 + 26 x floor (six) for
+the first three levels' chimps, 24 and 14 for the others. On a 286 (DS:0x2450 = 2) the
+original halves the first room of the list instead of the count, a slip the engine does
+not copy. The first three
 levels of a building (DS:0x44 < 3) use chimp frames 103f/1040 with scripts 1041/1042, the
 others 103b/103c with 103d/103e (`2a80:051e`, `2a80:0635`). Bananas use frames 1037/1038 and scripts 1035/1036; the player's
 THROW_BANANA command gives the banana's script state and x offset.

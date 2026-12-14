@@ -185,6 +185,7 @@ impl Warehouse {
                 }
             }
         }
+        let level = self.level;
         for (c, a) in self.chimps.iter_mut().zip(s.actors.iter().skip(FIRST_CHIMP)) {
             if a[actor::DISABLED] != 0 {
                 continue;
@@ -196,7 +197,7 @@ impl Warehouse {
             c.room = room;
             c.e.floor = floor_of(kind, a);
             c.e.x = a[actor::X] as i32;
-            c.e.y = kind.floor_y(c.e.floor);
+            c.e.y = Self::chimp_y(level, kind, c.e.floor);
             c.e.y_set = false;
             c.e.set(if c.e.x > 160 { chimp::WALK_L } else { chimp::WALK_R });
             c.target = None;
