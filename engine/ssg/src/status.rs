@@ -80,7 +80,8 @@ pub struct StatusBar {
     /// Values on screen: parts needed, bananas, score.
     shown: Option<[u32; 3]>,
     /// The name of the last part taken or picked from the list, over the labels until the
-    /// bar is drawn again (`1a04:0a11`); rows whose digits changed since are drawn over it.
+    /// bar is drawn again (`1a04:0a11`), which happens on the first frame a direction key
+    /// is held; rows whose digits changed since are drawn over it.
     name: Option<(Vec<u8>, [bool; 3])>,
     /// The list entry being dragged.
     pub dragging: Option<usize>,

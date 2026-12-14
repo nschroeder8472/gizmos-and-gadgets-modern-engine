@@ -422,8 +422,10 @@ recoloured to the row's colours, from the table at DS:0x131a: 0x10-0x12 (red) an
   the entry after the last one.
 - The name of a part (`1a04:0a11`, font 1, colour 0, wrapped to 0x66 pixels) covers the
   labels when it is picked up or taken from the list. It stays until the bar is drawn
-  again: on entering a room, or when a part is recycled or lost. A number that changes in
-  the meantime is drawn over it.
+  again: on entering a room, when a part is recycled or lost, or on the first frame a
+  direction key is held (`18f5:029b` reads the keys with `198d:02b8`, which sets
+  DS:0x16cf, and the frame's `1a04:0b69` then draws the labels and numbers). A number that
+  changes in the meantime is drawn over it.
 - Clicking a part in the list picks it up (`1a04:090e`); it follows the mouse inside the bar.
   Dropping it on the can recycles it (`1a04:0a82`): it gets flag 0x4000, goes back to a
   random room, and help message 0x1049 is shown the first time.

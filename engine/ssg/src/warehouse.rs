@@ -971,6 +971,11 @@ impl Warehouse {
     }
 
     fn game_frame(&mut self, assets: &mut Assets, input: Input) {
+        // 198d:02b8 sets DS:0x16cf while a direction key is held (DS:0x218), and the
+        // frame's 1a04:0b69 then draws the labels and numbers over a part's name.
+        if input.left || input.right || input.up || input.down || input.jump {
+            self.status.redraw();
+        }
         self.status.values([self.parts_needed(), self.bananas_left, self.score]);
         if let Some((_, left)) = self.message.as_mut() {
             *left = left.saturating_sub(1);
