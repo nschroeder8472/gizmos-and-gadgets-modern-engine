@@ -103,7 +103,12 @@ impl Warehouse {
         actors[1][actor::DISABLED] = 1;
         for (i, a) in actors.iter_mut().enumerate().skip(FIRST_CHIMP) {
             match self.chimps.get(i - FIRST_CHIMP) {
-                Some(c) => fill(a, c.e.x, c.e.y, c.e.state, c.room, c.e.floor),
+                Some(c) => {
+                    fill(a, c.e.x, c.e.y, c.e.state, c.room, c.e.floor);
+                    a[actor::STEP] = c.e.step_index() as i16;
+                    a[actor::TIMER] = c.door_timer.clamp(-1, i16::MAX as i32) as i16;
+                    a[actor::COLLIDE] = c.e.collides as i16;
+                }
                 None => a[actor::DISABLED] = 1,
             }
         }
@@ -186,7 +191,8 @@ impl Warehouse {
             }
         }
         let level = self.level;
-        for (c, a) in self.chimps.iter_mut().zip(s.actors.iter().skip(FIRST_CHIMP)) {
+        let mut chimps = std::mem::take(&mut self.chimps);
+        for (c, a) in chimps.iter_mut().zip(s.actors.iter().skip(FIRST_CHIMP)) {
             if a[actor::DISABLED] != 0 {
                 continue;
             }
@@ -197,15 +203,34 @@ impl Warehouse {
             c.room = room;
             c.e.floor = floor_of(kind, a);
             c.e.x = a[actor::X] as i32;
-            c.e.y = Self::chimp_y(level, kind, c.e.floor);
+            c.e.y = a[actor::Y] as i32;
             c.e.y_set = false;
-            c.e.set(if c.e.x > 160 { chimp::WALK_L } else { chimp::WALK_R });
             c.target = None;
             c.pending = None;
-            c.door_timer = -1;
             c.wall = 0;
             c.using = None;
+            c.found = None;
+            c.door_timer = a[actor::TIMER] as i32;
+            // 1834:0b95: the chimp goes on in its saved state, from its saved step. What the
+            // state needs (a door's room, a hole, a package) is found again as on entering it.
+            let state = a[actor::STATE].max(0) as usize;
+            let usable = c.e.script.states.get(state).is_some_and(|s| !matches!(s.ops.as_slice(), [tlc::eseq::EOp::Cmd { cmd: tlc::eseq::cmd::END, .. }]));
+            if usable {
+                let room_ref = &area.rooms[room];
+                let no_packages = Vec::new();
+                let packages = self.packages.get(room).unwrap_or(&no_packages);
+                let touch = Self::touches(room_ref, packages, &c.e);
+                chimp_enter(c, room_ref, kind, state, &touch, packages);
+                c.e.resume_at(a[actor::STEP].max(0) as usize);
+            } else {
+                c.e.set(if c.e.x > 160 { chimp::WALK_L } else { chimp::WALK_R });
+            }
+            c.e.collides = a[actor::COLLIDE] != 0;
+            if chimp::on_floor(c.e.state) {
+                c.e.y = Self::chimp_y(level, kind, c.e.floor);
+            }
         }
+        self.chimps = chimps;
         self.resumed = Some(s.clone());
     }
 }
@@ -216,6 +241,7 @@ impl Warehouse {
     pub fn suspend_and_resume(&mut self, assets: &mut Assets) {
         let (level, building) = (self.level, self.level / AREAS_PER_BUILDING);
         self.chosen = true;
+        self.trace_chimps("suspend");
         self.suspend();
         let mut d = crate::save::fresh_record(0);
         self.to_save(0, Vec::new()).write(&mut d);
@@ -226,5 +252,19 @@ impl Warehouse {
         self.best[building] = (level % AREAS_PER_BUILDING) as i8 - 1;
         self.open_tech(assets);
         self.choose_building(assets, building);
+        self.trace_chimps("resume");
+    }
+
+    /// With SSG_TRACE_STATES: each chimp's room, state, step, place and door timer.
+    fn trace_chimps(&self, when: &str) {
+        if std::env::var_os("SSG_TRACE_STATES").is_none() {
+            return;
+        }
+        for (i, c) in self.chimps.iter().enumerate() {
+            eprintln!(
+                "{when} chimp {i}: room {} state {} step {} x {} y {} floor {} timer {} carries {:?}",
+                c.room, c.e.state, c.e.step_index(), c.e.x, c.e.y, c.e.floor, c.door_timer, c.held
+            );
+        }
     }
 }

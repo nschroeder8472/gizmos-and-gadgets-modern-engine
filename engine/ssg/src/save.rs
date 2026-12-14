@@ -62,6 +62,10 @@ pub mod actor {
     pub const FLOOR: usize = 4;
     pub const PREV_STATE: usize = 5;
     pub const RELOAD_STATE_0: usize = 6;
+    /// The script step within the state (entity word 0x11).
+    pub const STEP: usize = 7;
+    /// A chimp's puzzle-door timer (entity word 0x12).
+    pub const TIMER: usize = 8;
     pub const DISABLED: usize = 11;
     pub const RELOAD_STATE_1: usize = 12;
     pub const PROCESS: usize = 13;

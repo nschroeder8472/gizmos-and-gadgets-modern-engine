@@ -188,6 +188,18 @@ impl Player {
         self.hidden = false;
     }
 
+    /// The script step within the state (entity word 0x11).
+    pub fn step_index(&self) -> usize {
+        self.pc
+    }
+
+    /// Continues the current state from step `pc` (a level taken up again, `1834:0b95`).
+    pub fn resume_at(&mut self, pc: usize) {
+        let len = self.script.states.get(self.state).map_or(0, |s| s.ops.len());
+        self.pc = pc.min(len.saturating_sub(1));
+        self.wait = 0;
+    }
+
     pub fn facing_left(&self) -> bool {
         self.script.states.get(self.state).map(|s| s.direction < 0).unwrap_or(false)
     }
