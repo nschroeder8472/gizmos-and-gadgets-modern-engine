@@ -336,7 +336,8 @@ The board (`2fcb:0325`, background 0x1076): "1st -" and "2nd -" with the names, 
 shows the rank message (x01 0x1070; ranks DS:0x1f7c, scores DS:0x1f9c); a loss shows help
 0x104f. The signs (DS:0x22fe, `2fcb:0573`): rerun race, next level (after a win, below level
 5), workshop (after a loss, back to the tube station), Tech Center, exit (the exit
-dialog).
+dialog). The animations' last frames stay on the screen with the signs (the screen
+is not redrawn).
 
 The aircraft races (building 2, `3e77:0a23`, loop `3e77:05e3`; their DS:0x399a entries are 0):
 

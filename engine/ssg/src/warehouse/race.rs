@@ -310,6 +310,20 @@ fn with_commas(n: u32) -> String {
     out
 }
 
+impl Board {
+    /// The animations' current pictures and places.
+    fn shown(b: &Board) -> Vec<(PicRef, Vec2)> {
+        b.crowd
+            .iter()
+            .chain(b.flag.iter())
+            .filter(|_| b.cheering)
+            .chain(b.winner.iter())
+            .filter(|a| !a.hidden && a.finish != Finish::Removed)
+            .filter_map(|a| a.picture().map(|p| (p, vec2(a.pos.0 as f32, a.pos.1 as f32))))
+            .collect()
+    }
+}
+
 /// The race board and its animations (`2fcb:0325`).
 struct Board {
     palette: Palette,
@@ -358,6 +372,9 @@ pub(super) struct Race {
     workshop: bool,
     all_won: bool,
     board_palette: Option<Palette>,
+    /// The board's animations as they ended, still shown with the signs (their last
+    /// frames stay on the screen in the original).
+    board_still: Vec<(PicRef, Vec2)>,
     text: crate::text::Text,
 }
 
@@ -449,6 +466,7 @@ impl Warehouse {
                 workshop: false,
                 all_won: false,
                 board_palette: None,
+                board_still: Vec::new(),
                 text: crate::text::Text::load(assets),
             });
             return;
@@ -490,6 +508,7 @@ impl Warehouse {
             workshop: false,
             all_won: false,
             board_palette: None,
+            board_still: Vec::new(),
             text: crate::text::Text::load(assets),
         });
     }
@@ -674,6 +693,9 @@ impl Warehouse {
     fn board_over(&mut self, assets: &mut Assets) {
         self.save_request = true;
         let Some(race) = self.race.as_mut() else { return };
+        if let Stage::Board(b) = &race.stage {
+            race.board_still = Board::shown(b);
+        }
         race.stage = Stage::Signs;
         if race.won {
             self.rank_message(assets);
@@ -811,16 +833,12 @@ impl Warehouse {
             cover(assets, 4, 207.0, 58.0);
             cover(assets, 1, 5.0, 82.0);
         }
-        if let Stage::Board(b) = &race.stage {
-            let shown: Vec<(PicRef, Vec2)> = b
-                .crowd
-                .iter()
-                .chain(b.flag.iter())
-                .filter(|_| b.cheering)
-                .chain(b.winner.iter())
-                .filter(|a| !a.hidden && a.finish != Finish::Removed)
-                .filter_map(|a| a.picture().map(|p| (p, vec2(a.pos.0 as f32, a.pos.1 as f32))))
-                .collect();
+        let shown = match &race.stage {
+            Stage::Board(b) => Board::shown(b),
+            Stage::Signs => race.board_still.clone(),
+            _ => Vec::new(),
+        };
+        {
             for (p, at) in shown {
                 if let Some(s) = assets.sprite(p, &pal) {
                     scr.draw(&s, at);
