@@ -7,6 +7,9 @@
 //!   blends in the neighbouring colour along a 45-degree, shallow or steep line,
 //!   antialiased over one window pixel. Stair-stepped edges come out as clean lines and
 //!   curves while flat areas and the dithering stay as they are.
+//! - **Sharp**: the original pixels as crisp squares, but every square gets the same size:
+//!   only the window pixel on a boundary between two source pixels is blended (sharp
+//!   bilinear), so text and small sprites keep their single-pixel detail.
 //! - **HD**: the upscaled picture pack, drawn straight to the window.
 //! - **Original**: the original pixels, enlarged as hard squares.
 
@@ -17,6 +20,7 @@ use crate::screen::{Screen, LOGICAL_H, LOGICAL_W};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
     Smooth,
+    Sharp,
     Hd,
     Original,
 }
@@ -25,6 +29,7 @@ impl Mode {
     pub fn name(self) -> &'static str {
         match self {
             Mode::Smooth => "smooth",
+            Mode::Sharp => "sharp",
             Mode::Hd => "HD",
             Mode::Original => "original",
         }
@@ -33,6 +38,7 @@ impl Mode {
     pub fn parse(s: &str) -> Option<Mode> {
         match s.to_ascii_lowercase().as_str() {
             "smooth" => Some(Mode::Smooth),
+            "sharp" => Some(Mode::Sharp),
             "hd" => Some(Mode::Hd),
             "original" => Some(Mode::Original),
             _ => None,
@@ -42,9 +48,10 @@ impl Mode {
     /// The next mode for the H key (HD only with a pack).
     pub fn next(self, has_hd: bool) -> Mode {
         match self {
+            Mode::Sharp => Mode::Smooth,
             Mode::Smooth if has_hd => Mode::Hd,
             Mode::Smooth | Mode::Hd => Mode::Original,
-            Mode::Original => Mode::Smooth,
+            Mode::Original => Mode::Sharp,
         }
     }
 }
@@ -53,6 +60,7 @@ pub struct Presenter {
     pub mode: Mode,
     target: RenderTarget,
     material: Option<Material>,
+    sharp: Option<Material>,
     /// A frame is being drawn into the render target and not yet shown.
     pending: bool,
 }
@@ -71,11 +79,29 @@ impl Presenter {
         if let Err(e) = &material {
             eprintln!("smooth filter unavailable: {e:?}");
         }
-        Presenter { mode, target, material: material.ok(), pending: false }
+        let sharp = load_material(
+            ShaderSource::Glsl { vertex: VERTEX, fragment: SHARP },
+            MaterialParams {
+                uniforms: vec![UniformDesc::new("texel", UniformType::Float2), UniformDesc::new("scale", UniformType::Float1)],
+                ..Default::default()
+            },
+        );
+        if let Err(e) = &sharp {
+            eprintln!("sharp filter unavailable: {e:?}");
+        }
+        Presenter { mode, target, material: material.ok(), sharp: sharp.ok(), pending: false }
+    }
+
+    fn shader(&self) -> Option<&Material> {
+        match self.mode {
+            Mode::Smooth => self.material.as_ref(),
+            Mode::Sharp => self.sharp.as_ref(),
+            _ => None,
+        }
     }
 
     fn filtering(&self) -> bool {
-        self.mode == Mode::Smooth && self.material.is_some()
+        self.shader().is_some()
     }
 
     /// Starts a frame: the screen to draw it on (the render target in smooth mode).
@@ -104,7 +130,7 @@ impl Presenter {
         set_default_camera();
         let window = Screen::fit();
         clear_background(BLACK);
-        if let Some(m) = &self.material {
+        if let Some(m) = self.shader() {
             m.set_uniform("texel", vec2(1.0 / LOGICAL_W, 1.0 / LOGICAL_H));
             m.set_uniform("scale", window.scale);
             gl_use_material(m);
@@ -133,6 +159,29 @@ uniform mat4 Projection;
 void main() {
     gl_Position = Projection * Model * vec4(position, 1.0);
     uv = texcoord;
+}
+"#;
+
+const SHARP: &str = r#"#version 100
+precision highp float;
+varying highp vec2 uv;
+uniform sampler2D Texture;
+uniform vec2 texel;
+uniform float scale;
+
+vec4 T(vec2 p) {
+    return texture2D(Texture, (p + 0.5) * texel);
+}
+
+void main() {
+    vec2 pos = uv / texel;
+    vec2 cell = floor(pos);
+    // inside a source pixel its own colour; across a boundary a blend one window pixel wide
+    vec2 p = cell + 0.5 + clamp((pos - cell - 0.5) * scale, -0.5, 0.5) - 0.5;
+    vec2 i = floor(p);
+    vec2 w = p - i;
+    vec4 c = mix(mix(T(i), T(i + vec2(1.0, 0.0)), w.x), mix(T(i + vec2(0.0, 1.0)), T(i + vec2(1.0, 1.0)), w.x), w.y);
+    gl_FragColor = vec4(c.rgb, 1.0);
 }
 "#;
 

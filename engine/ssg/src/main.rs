@@ -140,8 +140,8 @@ async fn main() {
     };
 
     // The picture: smooth filter by default (SSG_SCALE=smooth, hd or original); H cycles.
-    let start_mode = std::env::var("SSG_SCALE").ok().and_then(|v| present::Mode::parse(&v)).unwrap_or(present::Mode::Smooth);
-    let start_mode = if start_mode == present::Mode::Hd && !assets.has_hd() { present::Mode::Smooth } else { start_mode };
+    let start_mode = std::env::var("SSG_SCALE").ok().and_then(|v| present::Mode::parse(&v)).unwrap_or(present::Mode::Sharp);
+    let start_mode = if start_mode == present::Mode::Hd && !assets.has_hd() { present::Mode::Sharp } else { start_mode };
     let mut present = present::Presenter::new(start_mode);
     assets.use_hd = present.mode == present::Mode::Hd;
 
