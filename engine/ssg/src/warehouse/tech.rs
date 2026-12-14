@@ -188,6 +188,10 @@ impl Warehouse {
         self.chosen = true;
         self.save_request = true;
         self.spawn_player();
+        // 12e0:0820: a level left by quitting is taken up again
+        if let Some(state) = self.levels[building].clone() {
+            self.resume(assets, &state);
+        }
         self.start_music(assets);
     }
 

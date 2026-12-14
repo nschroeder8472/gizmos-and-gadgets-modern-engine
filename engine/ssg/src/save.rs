@@ -12,9 +12,11 @@
 //! ```
 //! The roster's slot for the player repeats the first 0x16 bytes (name, score, record).
 //!
-//! The engine writes the fields it keeps and leaves the rest of the record as it was. It
-//! does not save a level in progress (0x459c stays 0), so a saved game resumes at the
-//! Technology Center and a building restarts its next level.
+//! The engine writes the fields it keeps and leaves the rest of the record as it was.
+//!
+//! A level left by quitting is kept per building (`LevelState`, 0x6ba bytes at 0x47e0 +
+//! building x 0x6ba, the layout of the Win32 version's `save_file_per_building_data`) and
+//! flagged at 0x459c; choosing the building again resumes it (`12e0:0820`).
 
 pub const RECORD_SIZE: usize = 0x16bd;
 const BASE: usize = 0x4562;
@@ -26,6 +28,8 @@ const LEVEL: usize = 0x4594 - BASE;
 const BEST: usize = 0x4596 - BASE;
 const IN_PROGRESS: usize = 0x459c - BASE;
 const PUZZLES: usize = 0x45d0 - BASE;
+const LEVEL_STATES: usize = 0x47e0 - BASE;
+const LEVEL_STATE_SIZE: usize = 0x6ba;
 pub const PUZZLE_SLOTS: usize = 33;
 const RACES_WON: usize = 0x5c0e - BASE;
 const COLORS: usize = 0x5c10 - BASE;
@@ -43,6 +47,95 @@ pub struct SaveGame {
     pub puzzles: Vec<Vec<bool>>,
     pub races_won: u16,
     pub area_colors: [u8; 15],
+    /// Per building, the level left in progress.
+    pub levels: [Option<LevelState>; 3],
+}
+
+/// Words of an entity kept in a level in progress (`1834:0b5e`: words 10..0x20 of each of
+/// the 12 entities at DS:0x7a8a; 0 is the player, 1 the thrown banana, 2.. the chimps).
+pub mod actor {
+    pub const X: usize = 0;
+    pub const Y: usize = 1;
+    pub const STATE: usize = 2;
+    pub const ROOM: usize = 3;
+    /// The floor (0..5; three-floor rooms may count from 3).
+    pub const FLOOR: usize = 4;
+    pub const PREV_STATE: usize = 5;
+    pub const RELOAD_STATE_0: usize = 6;
+    pub const DISABLED: usize = 11;
+    pub const RELOAD_STATE_1: usize = 12;
+    pub const PROCESS: usize = 13;
+    pub const COLLIDE: usize = 14;
+    pub const W13: usize = 16;
+    pub const PREV_ROOM: usize = 20;
+    pub const WORDS: usize = 23;
+}
+
+/// A level in progress (`2b5a:01ea` with `153f:0385`, `1622:0fb3` and `1834:0b5e`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct LevelState {
+    /// DS:0x457c..0x458f: station flag, bananas, the station's return room, parts needed,
+    /// needed parts on the vehicle, the vehicle bonus given, paint (-1 none), two hint
+    /// flags and a random choice made at the start.
+    pub words: [i16; 10],
+    /// Per part definition (up to 150): the entity carrying it (-1 none) and its flags
+    /// (0x4000 recycled, 0x8000 on the vehicle).
+    pub parts: Vec<(i16, u16)>,
+    /// Per room in order, per puzzle door (object kind 7 closed, 9 open) in order: the kind.
+    pub doors: Vec<u8>,
+    /// Per room in order: the package count, then per package its x, floor and part
+    /// (1000 bananas).
+    pub items: Vec<i16>,
+    pub actors: Vec<[i16; actor::WORDS]>,
+}
+
+impl Default for LevelState {
+    fn default() -> Self {
+        LevelState { words: [0; 10], parts: vec![(-1, 0); 150], doors: vec![0; 150], items: vec![0; 200], actors: vec![[0; actor::WORDS]; 12] }
+    }
+}
+
+impl LevelState {
+    fn parse(d: &[u8]) -> Self {
+        let w = |o: usize| word(d, o);
+        let mut s = LevelState::default();
+        for (i, v) in s.words.iter_mut().enumerate() {
+            *v = w(2 * i);
+        }
+        for (i, p) in s.parts.iter_mut().enumerate() {
+            *p = (w(0x14 + 4 * i), w(0x16 + 4 * i) as u16);
+        }
+        s.doors.copy_from_slice(&d[0x26c..0x302]);
+        for (i, v) in s.items.iter_mut().enumerate() {
+            *v = w(0x302 + 2 * i);
+        }
+        for (a, words) in s.actors.iter_mut().enumerate() {
+            for (i, v) in words.iter_mut().enumerate() {
+                *v = w(0x492 + a * 2 * actor::WORDS + 2 * i);
+            }
+        }
+        s
+    }
+
+    fn write(&self, d: &mut [u8]) {
+        for (i, &v) in self.words.iter().enumerate() {
+            put(d, 2 * i, v);
+        }
+        for (i, &(holder, flags)) in self.parts.iter().take(150).enumerate() {
+            put(d, 0x14 + 4 * i, holder);
+            put(d, 0x16 + 4 * i, flags as i16);
+        }
+        let n = self.doors.len().min(150);
+        d[0x26c..0x26c + n].copy_from_slice(&self.doors[..n]);
+        for (i, &v) in self.items.iter().take(200).enumerate() {
+            put(d, 0x302 + 2 * i, v);
+        }
+        for (a, words) in self.actors.iter().take(12).enumerate() {
+            for (i, &v) in words.iter().enumerate() {
+                put(d, 0x492 + a * 2 * actor::WORDS + 2 * i, v);
+            }
+        }
+    }
 }
 
 fn word(d: &[u8], o: usize) -> i16 {
@@ -83,6 +176,10 @@ impl SaveGame {
             .collect();
         let mut area_colors = [0u8; 15];
         area_colors.copy_from_slice(&d[COLORS..COLORS + 15]);
+        let levels = std::array::from_fn(|b| {
+            let at = LEVEL_STATES + b * LEVEL_STATE_SIZE;
+            (word(d, IN_PROGRESS + 2 * b) != 0).then(|| LevelState::parse(&d[at..at + LEVEL_STATE_SIZE]))
+        });
         Some(SaveGame {
             name: d[..name_len].iter().map(|&c| c as char).collect(),
             score: u32::from_le_bytes([d[SCORE], d[SCORE + 1], d[SCORE + 2], d[SCORE + 3]]),
@@ -93,6 +190,7 @@ impl SaveGame {
             puzzles,
             races_won: word(d, RACES_WON) as u16,
             area_colors,
+            levels,
         })
     }
 
@@ -112,7 +210,11 @@ impl SaveGame {
         put(d, LEVEL, self.level);
         for b in 0..3 {
             put(d, BEST + 2 * b, self.best[b] as i16);
-            put(d, IN_PROGRESS + 2 * b, 0);
+            put(d, IN_PROGRESS + 2 * b, self.levels[b].is_some() as i16);
+            if let Some(l) = &self.levels[b] {
+                let at = LEVEL_STATES + b * LEVEL_STATE_SIZE;
+                l.write(&mut d[at..at + LEVEL_STATE_SIZE]);
+            }
         }
         for (t, solved) in self.puzzles.iter().enumerate().take(8) {
             for (i, &s) in solved.iter().enumerate().take(PUZZLE_SLOTS) {
@@ -156,10 +258,24 @@ mod tests {
         g.puzzles[7][0] = true;
         g.races_won = 7;
         g.area_colors[6] = 3;
+        let mut level = LevelState::default();
+        level.words[1] = 7;
+        level.parts[2] = (0, 0x8000);
+        level.doors[0] = 9;
+        level.items[..4].copy_from_slice(&[1, 120, 2, 1000]);
+        level.actors[0][actor::ROOM] = 5;
+        level.actors[11][actor::WORDS - 1] = -1;
+        g.levels[1] = Some(level);
         let mut d = fresh_record(4);
         g.write(&mut d);
         assert_eq!(SaveGame::parse(&d, &counts), Some(g));
         assert_eq!(word(&d, AREA), 7);
+        // the flag, and the state where the original keeps it
+        assert_eq!(word(&d, 0x459e - BASE), 1);
+        assert_eq!(word(&d, 0x47e0 + 0x6ba + 2 - BASE), 7);
+        assert_eq!(d[0x47e0 + 0x6ba + 0x26c - BASE], 9);
+        assert_eq!(word(&d, 0x47e0 + 0x6ba + 0x492 + 6 - BASE), 5);
+        assert_eq!(0x47e0 + 3 * 0x6ba, 0x5c0e);
     }
 
     #[test]

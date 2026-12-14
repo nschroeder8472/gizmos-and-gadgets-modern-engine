@@ -28,6 +28,7 @@ use crate::sound::WarehouseMusic;
 
 mod air;
 mod race;
+mod resume;
 mod tech;
 mod station;
 use crate::status::{Action as StatusAction, Item as StatusItem, StatusBar};
@@ -241,6 +242,10 @@ pub struct Warehouse {
     banana_packages: usize,
     /// Package the player is picking up.
     picking: Option<(i32, i32)>,
+    /// DS:0x459c and 0x47e0: per building, the level left in progress.
+    pub levels: [Option<crate::save::LevelState>; 3],
+    /// The kept state this level was resumed from (for the words the engine does not model).
+    resumed: Option<crate::save::LevelState>,
 }
 
 /// A package lying in a room: a vehicle part, or bananas.
@@ -401,6 +406,8 @@ impl Warehouse {
             player_name: String::new(),
             banana_packages: 0,
             picking: None,
+            levels: Default::default(),
+            resumed: None,
             level,
             room,
             area: None,
@@ -730,21 +737,24 @@ impl Warehouse {
         self.score += 400;
         let partner = self.partner_door(room, door);
         for (r, d) in [Some((room, door)), partner].into_iter().flatten() {
-            let large = self.room_kind(r) == Some(ViewKind::Large);
-            let Some(area) = self.area.as_mut() else { return };
-            let Some(s) = Rc::make_mut(area).rooms.get_mut(r).and_then(|r| r.statics.get_mut(d)) else { continue };
-            if s.kind != 7 {
-                continue;
-            }
-            s.kind = 9;
-            s.coll_flags = (s.coll_flags & !coll::CLOSED_DOOR) | coll::OPEN_DOOR;
-            s.sprite = ResourceId(if large { 782 } else { 828 });
+            self.open_door(r, d);
         }
         if go_through {
             if let (Some((r, d)), Some(mut p)) = (partner, self.player.take()) {
                 self.come_out_of_door(assets, r, d, &mut p);
                 self.player = Some(p);
             }
+        }
+    }
+
+    fn open_door(&mut self, r: usize, d: usize) {
+        let large = self.room_kind(r) == Some(ViewKind::Large);
+        let Some(area) = self.area.as_mut() else { return };
+        let Some(s) = Rc::make_mut(area).rooms.get_mut(r).and_then(|r| r.statics.get_mut(d)) else { return };
+        if s.kind == 7 {
+            s.kind = 9;
+            s.coll_flags = (s.coll_flags & !coll::CLOSED_DOOR) | coll::OPEN_DOOR;
+            s.sprite = ResourceId(if large { 782 } else { 828 });
         }
     }
 
@@ -802,6 +812,7 @@ impl Warehouse {
             fresh.races_won = self.races_won;
             fresh.area_colors = self.area_colors;
             fresh.chosen = self.chosen;
+            fresh.levels = std::mem::take(&mut self.levels);
             for (b, old) in fresh.best.iter_mut().zip(self.best) {
                 *b = (*b).max(old);
             }
@@ -1240,6 +1251,7 @@ impl Warehouse {
             puzzles,
             races_won: self.races_won,
             area_colors: self.area_colors,
+            levels: self.levels.clone(),
         }
     }
 
@@ -1250,6 +1262,7 @@ impl Warehouse {
         self.best = g.best;
         self.races_won = g.races_won;
         self.area_colors = g.area_colors;
+        self.levels = g.levels.clone();
         self.chosen = g.building >= 0;
     }
 

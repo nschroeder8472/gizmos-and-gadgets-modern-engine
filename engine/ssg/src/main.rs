@@ -19,6 +19,7 @@
 //! SSG_TRACE_STATES=1 prints every player state change;
 //! SSG_TECH="b0,b1,b2" (with SSG_SHOT_WALK) opens the Technology Center with those best levels won;
 //! SSG_EXIT (with SSG_SHOT_WALK) opens the exit dialog after 30 frames;
+//! SSG_SUSPEND=<frame> (with SSG_SHOT_WALK) quits the level through a saved record at that frame and resumes it;
 //! SSG_SHOT_ROOMS=<prefix> saves every warehouse room of every level and exits;
 //! SSG_PALETTE_LOG=<file.json> records every (picture, palette) pair drawn, written on exit;
 //! SSG_SOUND_WAV=<dir> writes every sound and each piece of music as WAV files and exits;
@@ -158,6 +159,7 @@ async fn main() {
     // the exit dialog (4106:00b2), over the warehouse screens
     let mut exit_dialog: Option<dialog::Dialog> = None;
     let exit_shot = std::env::var_os("SSG_EXIT").is_some();
+    let suspend_at: Option<u32> = std::env::var("SSG_SUSPEND").ok().and_then(|v| v.parse().ok());
     if rooms_shot.is_some() {
         intro = None;
         warehouse = Some(Warehouse::new(&mut assets, 0, 0));
@@ -336,6 +338,9 @@ async fn main() {
         }
 
         if let Some(wh) = warehouse.as_mut() {
+            if suspend_at == Some(frame) {
+                wh.suspend_and_resume(&mut assets);
+            }
             if exit_shot && frame == 30 && exit_dialog.is_none() {
                 wh.exit_request = true;
             }
@@ -364,6 +369,7 @@ async fn main() {
                 match answer {
                     // "Yes": the game is saved and the program ends
                     Some(dialog::Answer::Yes) => {
+                        wh.suspend();
                         save_progress(wh, &book);
                         break;
                     }

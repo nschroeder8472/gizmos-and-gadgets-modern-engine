@@ -406,6 +406,9 @@ impl Warehouse {
 
     /// The race door with a complete vehicle (`2dee:12fa`, states 8, 10, 11).
     pub(super) fn start_race(&mut self, assets: &mut Assets, rerun: bool) {
+        // 2fcb:0640: the level is over, nothing to resume (saved by 2b5a:01ea)
+        self.level_finished();
+        self.save_request = true;
         let area = self.level;
         let building = area / 5;
         let word = |assets: &Assets, t: u16, i: usize| assets.exe.ds_word(t + 2 * i as u16).unwrap_or(0);
