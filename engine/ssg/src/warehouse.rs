@@ -9,8 +9,8 @@
 //! rooms, holes (within a room, down into another room, and the floor gaps of six-floor
 //! rooms), vents (up one floor), trampolines (jumped onto, up two floors), the green pipe
 //! to the tube station (room 0) and walking into puzzle doors (the puzzle itself is not
-//! there yet, so the player walks back out). The status bar is in `status.rs`. Not yet: the vehicle, paddles, the
-//! tube station's own menu.
+//! there yet, so the player walks back out) and paddles (flung up a floor or hopping, by the
+//! state tables at DS:0x127e). The status bar is in `status.rs`.
 
 use std::rc::Rc;
 
@@ -47,6 +47,32 @@ mod coll {
     pub const PIPE: u16 = 0x40;
     pub const VENT: u16 = 0x80;
     pub const TRAMPOLINE: u16 = 0x100;
+    /// Paddles that fling a player moving right (0x200) or left (0x400).
+    pub const PADDLE_R: u16 = 0x200;
+    pub const PADDLE_L: u16 = 0x400;
+}
+
+/// The paddle rules of the player's state tables (DS:0x127e: per state, entries of keys,
+/// collision flags, the bits of each to ignore, and the next state; `18f5:029b` takes the
+/// first that matches the keys and the flags `1adb:03b0` collected). Walking or running
+/// towards a paddle's low end (left onto 0x400, right onto 0x200): running flings the
+/// player up a floor, walking only hops; standing on one hops; landing from a jump on one
+/// flings when it tips the way the player faces. Other combinations have no entry.
+fn paddle_state(state: usize, flags: u16, input: Input) -> Option<usize> {
+    let left_paddle = flags & coll::PADDLE_L != 0;
+    let keys_only = |dir: bool| dir && !input.up && !input.down && !input.jump && !input.throw;
+    match state {
+        st::WALK_L | st::RUN_L if left_paddle && keys_only(input.left && !input.right) => {
+            Some(if input.run { st::PADDLE_UP_L } else { st::PADDLE_HOP_L })
+        }
+        st::WALK_R | st::RUN_R if !left_paddle && keys_only(input.right && !input.left) => {
+            Some(if input.run { st::PADDLE_UP_R } else { st::PADDLE_HOP_R })
+        }
+        st::FACE_L | st::FACE_R => Some(if left_paddle { st::PADDLE_HOP_L } else { st::PADDLE_HOP_R }),
+        st::LAND_L => Some(if left_paddle { st::PADDLE_LAND_UP_L } else { st::PADDLE_LAND_HOP_L }),
+        st::LAND_R => Some(if left_paddle { st::PADDLE_LAND_HOP_R } else { st::PADDLE_LAND_UP_R }),
+        _ => None,
+    }
 }
 
 /// How far from a puzzle door's centre Up still enters it.
@@ -1092,6 +1118,29 @@ impl Warehouse {
                 p.set(if left { st::VENT_L } else { st::VENT_R });
             }
         }
+        let cx = p.center_x();
+        let touching = |a: &&tlc::area::AnimatedObject| {
+            on_floor(a.coll.y) && cx + HALF_BODY > a.coll.x as i32 && cx - HALF_BODY < (a.coll.x + a.coll.w) as i32
+        };
+        if let Some((i, a)) = room
+            .animated
+            .iter()
+            .enumerate()
+            .find(|(_, a)| a.coll_flags & (coll::PADDLE_L | coll::PADDLE_R) != 0 && touching(a))
+        {
+            if let Some(next) = paddle_state(p.state, a.coll_flags, input) {
+                p.object_x = Some(a.coll.x as i32);
+                self.using = Some(i);
+                p.set(next);
+            }
+        } else if p.state == st::LAND_L {
+            // state 20's entry for a trampoline (0x100) under the landing
+            if let Some((i, a)) = room.animated.iter().enumerate().find(|(_, a)| a.coll_flags & coll::TRAMPOLINE != 0 && touching(a)) {
+                p.object_x = Some(a.coll.x as i32);
+                self.using = Some(i);
+                p.set(st::TRAMPOLINE_LAND_L);
+            }
+        }
 
         for event in std::mem::take(&mut p.events) {
             match event {
@@ -1552,5 +1601,27 @@ fn chimp_collide(c: &mut Chimp, room: &Room, kind: ViewKind, before: i32) {
         } else {
             e.set(if left { chimp::FALL_L } else { chimp::FALL_R });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paddles_follow_the_state_tables() {
+        let left_run = Input { left: true, run: true, ..Default::default() };
+        let left = Input { left: true, ..Default::default() };
+        let right_run = Input { right: true, run: true, ..Default::default() };
+        // running left onto a left paddle flings, walking hops, the other paddle does nothing
+        assert_eq!(paddle_state(st::RUN_L, coll::PADDLE_L, left_run), Some(st::PADDLE_UP_L));
+        assert_eq!(paddle_state(st::WALK_L, coll::PADDLE_L, left), Some(st::PADDLE_HOP_L));
+        assert_eq!(paddle_state(st::RUN_L, coll::PADDLE_R, left_run), None);
+        assert_eq!(paddle_state(st::RUN_R, coll::PADDLE_R, right_run), Some(st::PADDLE_UP_R));
+        // standing hops either way; landing flings when the paddle tips the way the player faces
+        assert_eq!(paddle_state(st::FACE_R, coll::PADDLE_L, Input::default()), Some(st::PADDLE_HOP_L));
+        assert_eq!(paddle_state(st::LAND_L, coll::PADDLE_L, Input::default()), Some(st::PADDLE_LAND_UP_L));
+        assert_eq!(paddle_state(st::LAND_R, coll::PADDLE_L, Input::default()), Some(st::PADDLE_LAND_HOP_R));
+        assert_eq!(paddle_state(st::LAND_R, coll::PADDLE_R, Input::default()), Some(st::PADDLE_LAND_UP_R));
     }
 }

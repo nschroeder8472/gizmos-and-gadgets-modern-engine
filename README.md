@@ -58,7 +58,7 @@ the working directory for imports.
 | Entity scripts (`S` 1033/1034 player, 103d/103e and 1041/1042 chimps, 1035/1036 banana) | Done: frame sizes plus per-state frame and command lists, format from ArcaneNibble's Win32 `eseq.py`. Frame steps move the entity by `dx` and draw it `dy` below its position |
 | Structured `D`, `L M` group sub-records | Not yet decoded |
 | AI upscale | SeedVR2 7B fp8 through ComfyUI is the chosen model. It turns dithered gradients into smooth tones, keeps text legible and takes about 1 s per screen on the RTX 5090. Images under 16 px fall back to 4x_NMKD-Siax. GAN models (Siax, Remacri, Real-ESRGAN) amplify dithering into texture |
-| Engine | Milestone 2: plays the opening sequence from the original animation scripts with original timing and palette fades, then a scene viewer. Loads the original data files, swaps in the HD pack (H toggles), maps the mouse to 320x200 coordinates. Build with `cd engine && cargo run --release -- [game_dir] [hd_dir]`. Milestone 3: full intro with story text, and the sign-in screen (player list, typing, buttons, `players.dat` in the original format, saved per user). Milestone 4 (in progress): warehouse rooms render from the area maps; the player walks, runs, turns, jumps and crouches, stops at walls, goes through side doors, falls through holes and floor gaps, rides vents and trampolines, takes the green pipe to the tube station and back, walks into puzzle doors and throws bananas; chimps ride around, use doors and holes, knock the player over and stop to eat bananas. All eight puzzle types play, with their sound effects (see Puzzles). Music and sounds play on the intro, sign-in, warehouse and tube station screens. The status bar shows the parts carried (scrolling, recycling by dragging a part to the can), the parts needed, bananas and score, with its sounds. The tube station builds the vehicle (conveyor, platform, paint, recycler, light, terminal). The ground and aircraft races run against Morty, with the board and its signs. The Technology Center shows the vehicles won and picks the building. Esc opens the exit dialog. Progress is saved to the player's record in `players.dat` (score, buildings, races, puzzles; not a level in progress). Not yet: paddles |
+| Engine | Milestone 2: plays the opening sequence from the original animation scripts with original timing and palette fades, then a scene viewer. Loads the original data files, swaps in the HD pack (H toggles), maps the mouse to 320x200 coordinates. Build with `cd engine && cargo run --release -- [game_dir] [hd_dir]`. Milestone 3: full intro with story text, and the sign-in screen (player list, typing, buttons, `players.dat` in the original format, saved per user). Milestone 4 (in progress): warehouse rooms render from the area maps; the player walks, runs, turns, jumps and crouches, stops at walls, goes through side doors, falls through holes and floor gaps, rides vents and trampolines, takes the green pipe to the tube station and back, walks into puzzle doors and throws bananas; chimps ride around, use doors and holes, knock the player over and stop to eat bananas. All eight puzzle types play, with their sound effects (see Puzzles). Music and sounds play on the intro, sign-in, warehouse and tube station screens. The status bar shows the parts carried (scrolling, recycling by dragging a part to the can), the parts needed, bananas and score, with its sounds. The tube station builds the vehicle (conveyor, platform, paint, recycler, light, terminal). The ground and aircraft races run against Morty, with the board and its signs. The Technology Center shows the vehicles won and picks the building. Esc opens the exit dialog. Progress is saved to the player's record in `players.dat` (score, buildings, races, puzzles; not a level in progress). Paddles fling the player up a floor |
 
 ## Format notes (Gizmos & Gadgets, DOS)
 
@@ -128,8 +128,19 @@ as the lower floor before the pixels move. The green pipe leads to the tube stat
 Some maps keep empty room slots that no door leads to: rooms 2 and 3 of each building's
 first level, room 3 of its second. The engine's room keys and capture start rooms skip them.
 
-Which state each key starts is not decoded from the executable yet; it follows the state
-list in the Win32 notes. Keys: arrows walk, Shift or Ctrl runs, Space jumps, Down crouches,
+Paddles (sprite 0x346, kinds 21 and 22) are tipping floor flaps. The player's state
+tables (DS:0x127e, a list per state of entries `keys, collision flags, key bits ignored,
+flag bits ignored, next state`, ended by -1 -1; `18f5:029b` takes the first entry matching
+the keys and the flags `1adb:03b0` collected from the objects touched) decide what they
+do: running left onto a 0x400 paddle (keys 0x11) is state 60, flung up a floor; walking
+(keys 0x01) is 62, a hop on the same floor; right onto a 0x200 paddle 61 and 63; standing
+on either hops (62 / 63); landing from a jump (states 20 / 21) on one flings (64 / 65)
+when it tips the way the player faces, otherwise hops (66 / 67). Landing facing left by a
+trampoline bounces (58). The scripts align the player to the paddle and set off its
+three-frame animation.
+
+Which state each key starts is otherwise not taken from those tables yet; it follows the
+state list in the Win32 notes. Keys: arrows walk, Shift or Ctrl runs, Space jumps, Down crouches,
 Up enters a puzzle door or the green pipe (and leaves the tube station); Ctrl or Enter throws a banana (farther while running).
 
 ## Chimps and bananas

@@ -66,6 +66,19 @@ pub mod st {
     pub const VENT_L: usize = 54;
     pub const VENT_R: usize = 55;
     // 56 and 57 (trampoline bounce) are reached from 14, 15, 18 and 19 by the scripts.
+    /// Landing from a jump next to a trampoline: bounced up two floors.
+    pub const TRAMPOLINE_LAND_L: usize = 58;
+    /// Running onto a paddle at its low end: flung up one floor.
+    pub const PADDLE_UP_L: usize = 60;
+    pub const PADDLE_UP_R: usize = 61;
+    /// Walking or standing on a paddle: it tips and the player hops off on the same floor.
+    pub const PADDLE_HOP_L: usize = 62;
+    pub const PADDLE_HOP_R: usize = 63;
+    /// Landing from a jump on a paddle: flung up one floor, or a hop.
+    pub const PADDLE_LAND_UP_L: usize = 64;
+    pub const PADDLE_LAND_UP_R: usize = 65;
+    pub const PADDLE_LAND_HOP_L: usize = 66;
+    pub const PADDLE_LAND_HOP_R: usize = 67;
 }
 
 /// Game frames standing still before the impatient animation (about 8 seconds).

@@ -131,3 +131,19 @@ fn warehouse_vents_and_trampolines() {
     let jump = area.rooms[2].left_jumps[0];
     assert_eq!((jump.level, jump.a, jump.b, jump.c, jump.e), (2, 12, 118, 15, 0));
 }
+
+#[test]
+fn paddles_in_the_maps() {
+    let game = root().join("super-solvers-gizmos-gadgets");
+    if !game.exists() {
+        eprintln!("game files missing; skipped");
+        return;
+    }
+    let set = ResourceSet::open_dir(&game, "gizmo").unwrap();
+    let a = tlc::Area::parse(&set.get(tlc::ResourceId(0x349)).unwrap().data).unwrap();
+    // room 3 of map 0x349: two right-flinging (0x200, kind 21) and three left (0x400, kind 22)
+    let paddles: Vec<(u16, i16, i16)> =
+        a.rooms[3].animated.iter().filter(|o| o.coll_flags & 0x600 != 0).map(|o| (o.coll_flags, o.kind, o.coll.x)).collect();
+    assert_eq!(paddles, [(0x200, 21, 201), (0x400, 22, 99), (0x400, 22, 163), (0x400, 22, 228), (0x200, 21, 249)]);
+    assert!(a.rooms[3].animated.iter().all(|o| o.sprite.0 == 0x346 && !o.looped));
+}
