@@ -46,6 +46,7 @@ mod jigsaw;
 mod magnet;
 mod player;
 mod player_table;
+mod present;
 mod players;
 mod puzzle_screen;
 mod puzzle_ui;
@@ -67,7 +68,6 @@ use intro::Intro;
 use signin::{Outcome, SignIn};
 use warehouse::Warehouse;
 use macroquad::prelude::*;
-use screen::Screen;
 
 /// Full-screen pictures and the palettes the original code loads them with
 /// (recovered from `push palette; push picture; call 0473:0399` sites).
@@ -138,6 +138,12 @@ async fn main() {
             next_frame().await;
         },
     };
+
+    // The picture: smooth filter by default (SSG_SCALE=smooth, hd or original); H cycles.
+    let start_mode = std::env::var("SSG_SCALE").ok().and_then(|v| present::Mode::parse(&v)).unwrap_or(present::Mode::Smooth);
+    let start_mode = if start_mode == present::Mode::Hd && !assets.has_hd() { present::Mode::Smooth } else { start_mode };
+    let mut present = present::Presenter::new(start_mode);
+    assets.use_hd = present.mode == present::Mode::Hd;
 
     if let Ok(dir) = std::env::var("SSG_SOUND_WAV") {
         sound::dump_sounds(&assets, std::path::Path::new(&dir));
@@ -224,12 +230,12 @@ async fn main() {
     let mut scene = 0usize;
     loop {
         sound::update(get_frame_time() as f64);
-        if is_key_pressed(KeyCode::H) && assets.has_hd() {
-            assets.use_hd = !assets.use_hd;
+        if is_key_pressed(KeyCode::H) {
+            present.mode = present.mode.next(assets.has_hd());
+            assets.use_hd = present.mode == present::Mode::Hd;
         }
-        let scr = Screen::fit();
-        clear_background(BLACK);
-        let mode = if assets.use_hd { "HD" } else { "original" };
+        let scr = present.begin();
+        let mode = present.mode.name();
 
         if let Some(it) = intro.as_mut() {
             if is_key_pressed(KeyCode::Space) || is_key_pressed(KeyCode::Escape) {
@@ -249,6 +255,7 @@ async fn main() {
                 shot_clock += dt;
                 if shot_clock >= 0.5 {
                     shot_clock -= 0.5;
+                    present.finish();
                     get_screen_data().export_png(&format!("{prefix}_{shot_n:03}_p{}.png", it.part()));
                     shot_n += 1;
                 }
@@ -260,6 +267,7 @@ async fn main() {
                 intro = None;
                 signin = Some(SignIn::new(&mut assets));
             }
+            present.finish();
             next_frame().await;
             continue;
         }
@@ -273,6 +281,7 @@ async fn main() {
                     si.type_text("Ada Lovelace");
                 }
                 if frame == 10 {
+                    present.finish();
                     get_screen_data().export_png(&format!("{prefix}_{mode}.png"));
                     break;
                 }
@@ -299,6 +308,7 @@ async fn main() {
                 Some(Outcome::Quit) => break,
                 None => {}
             }
+            present.finish();
             next_frame().await;
             continue;
         }
@@ -314,12 +324,14 @@ async fn main() {
             }
             pz.draw(&mut assets, &scr);
             let hud = format!("{} puzzle {}  {mode}   {}", pz.kind().name(), pz.number() + 1, pz.help());
+            present.finish();
             draw_rectangle(0.0, 0.0, screen_width(), 26.0, Color::new(0.0, 0.0, 0.0, 0.6));
             draw_text(&hud, 8.0, 19.0, 22.0, WHITE);
             if let Some(prefix) = &puzzle_shot {
                 frame += 1;
                 if frame % 10 == 0 {
                     let k = (frame / 10) as usize;
+                    present.finish();
                     get_screen_data().export_png(&format!("{prefix}_{k:02}.png"));
                     match clicks.get(k - 1) {
                         Some(c) => pz.script(&mut assets, c),
@@ -339,6 +351,7 @@ async fn main() {
                     wh.resume_music(&assets);
                 }
             }
+            present.finish();
             next_frame().await;
             continue;
         }
@@ -366,6 +379,7 @@ async fn main() {
                 if let Some(prefix) = &walk_shot {
                     frame += 1;
                     if frame % 6 == 0 {
+                        present.finish();
                         get_screen_data().export_png(&format!("{prefix}_{:04}.png", frame / 6));
                     }
                     if frame >= walk_frames(walk_script.as_deref().unwrap_or("")) {
@@ -382,6 +396,7 @@ async fn main() {
                     Some(_) => exit_dialog = None,
                     None => {}
                 }
+                present.finish();
                 next_frame().await;
                 continue;
             }
@@ -437,6 +452,7 @@ async fn main() {
             let who = player.as_deref().map(|p| format!("{p}  ")).unwrap_or_default();
             let at = wh.player.as_ref().map(|p| format!(" x {} y {} state {}", p.x, p.y, p.state)).unwrap_or_default();
             let hud = format!("{who}building {} level {} room {}/{}  {}{at}  {mode}   arrows walk, Shift run, Space jump, Ctrl throw, Down pick up, Up door, P puzzle, PgUp/PgDn room, Home/End level, V viewer, Esc quit", wh.level / 5 + 1, wh.level % 5 + 1, wh.room, wh.room_count(), wh.status());
+            present.finish();
             draw_rectangle(0.0, 0.0, screen_width(), 26.0, Color::new(0.0, 0.0, 0.0, 0.6));
             draw_text(&hud, 8.0, 19.0, 22.0, WHITE);
             if let Some((msg, _)) = &wh.message {
@@ -447,6 +463,7 @@ async fn main() {
             if let Some(prefix) = &walk_shot {
                 frame += 1;
                 if frame % 6 == 0 {
+                    present.finish();
                     get_screen_data().export_png(&format!("{prefix}_{:04}.png", frame / 6));
                 }
                 if frame >= walk_frames(walk_script.as_deref().unwrap_or("")) {
@@ -456,6 +473,7 @@ async fn main() {
             if let Some(prefix) = &rooms_shot {
                 frame += 1;
                 if frame % 3 == 0 {
+                    present.finish();
                     get_screen_data().export_png(&format!("{prefix}_A{:02}_R{:02}.png", wh.level, wh.room));
                     if wh.step_room(wh.room, 1) != wh.room {
                         let (l, r) = (wh.level, wh.step_room(wh.room, 1));
@@ -472,6 +490,7 @@ async fn main() {
                 save_progress(wh, &book);
                 warehouse = None;
                 signin = Some(SignIn::new(&mut assets));
+                present.finish();
                 next_frame().await;
                 continue;
             }
@@ -482,6 +501,7 @@ async fn main() {
             if is_key_pressed(KeyCode::V) {
                 warehouse = None;
             }
+            present.finish();
             next_frame().await;
             continue;
         }
@@ -508,17 +528,19 @@ async fn main() {
 
         let mouse = scr.mouse().map(|m| format!("({:.0}, {:.0})", m.x, m.y)).unwrap_or_default();
         let who = player.as_deref().map(|p| format!("player {p}  ")).unwrap_or_default();
-        let hud = format!("{who}{name}  [{pic:04x}]  {mode}  {mouse}   <-/-> scene, I intro, H toggle HD, Esc quit");
+        let hud = format!("{who}{name}  [{pic:04x}]  {mode}  {mouse}   <-/-> scene, I intro, H smooth/HD/original, Esc quit");
+        present.finish();
         draw_rectangle(0.0, 0.0, screen_width(), 26.0, Color::new(0.0, 0.0, 0.0, 0.6));
         draw_text(&hud, 8.0, 19.0, 22.0, WHITE);
         if let Some(prefix) = &shot {
             frame += 1;
             if frame % 3 == 0 {
+                present.finish();
                 get_screen_data().export_png(&format!("{prefix}_{scene:02}_{mode}.png"));
-                if assets.use_hd && assets.has_hd() {
-                    assets.use_hd = false;
-                } else {
-                    assets.use_hd = assets.has_hd();
+                // each scene in every mode
+                present.mode = present.mode.next(assets.has_hd());
+                assets.use_hd = present.mode == present::Mode::Hd;
+                if present.mode == start_mode {
                     scene += 1;
                     if scene == SCENES.len() {
                         break;
@@ -526,6 +548,7 @@ async fn main() {
                 }
             }
         }
+        present.finish();
         next_frame().await;
     }
     if let Some(p) = palette_log {

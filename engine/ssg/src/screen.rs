@@ -9,8 +9,13 @@ pub const LOGICAL_W: f32 = 320.0;
 pub const LOGICAL_H: f32 = 200.0;
 
 pub struct Screen {
+    /// Drawing: window pixels per logical pixel, and where the logical screen starts.
     pub scale: f32,
     pub origin: Vec2,
+    /// The same for the mouse, which always reads the window (drawing may go to a
+    /// 320x200 render target instead).
+    input_scale: f32,
+    input_origin: Vec2,
 }
 
 impl Screen {
@@ -18,7 +23,13 @@ impl Screen {
         let (w, h) = (screen_width(), screen_height());
         let scale = (w / LOGICAL_W).min(h / LOGICAL_H);
         let origin = vec2((w - LOGICAL_W * scale) / 2.0, (h - LOGICAL_H * scale) / 2.0);
-        Screen { scale, origin }
+        Screen { scale, origin, input_scale: scale, input_origin: origin }
+    }
+
+    /// Drawing at 320x200, one logical pixel each (a render target), with the mouse still
+    /// read through the window's `window` mapping.
+    pub fn logical(window: &Screen) -> Self {
+        Screen { scale: 1.0, origin: Vec2::ZERO, input_scale: window.input_scale, input_origin: window.input_origin }
     }
 
     pub fn to_window(&self, p: Vec2) -> Vec2 {
@@ -28,7 +39,7 @@ impl Screen {
     /// Window mouse position in logical coordinates (None outside the game area).
     pub fn mouse(&self) -> Option<Vec2> {
         let (x, y) = mouse_position();
-        let p = (vec2(x, y) - self.origin) / self.scale;
+        let p = (vec2(x, y) - self.input_origin) / self.input_scale;
         (p.x >= 0.0 && p.y >= 0.0 && p.x < LOGICAL_W && p.y < LOGICAL_H).then_some(p)
     }
 
