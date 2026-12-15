@@ -17,12 +17,23 @@ fn remembered_path(save_dir: &Path) -> PathBuf {
     save_dir.join("game_dir.txt")
 }
 
-/// True when `dir` holds the game: `gizmo000.dat` and `ssg.exe`, in any case.
+/// Why `dir` does not hold the game, if it does not: it needs `gizmo000.dat` and the
+/// original DOS `ssg.exe`, in any letter case.
+pub fn check(dir: &Path) -> Result<(), String> {
+    let has_data = std::fs::read_dir(dir)
+        .map(|es| es.flatten().any(|e| e.file_name().to_str().is_some_and(|n| n.eq_ignore_ascii_case("gizmo000.dat"))))
+        .unwrap_or(false);
+    let exe = crate::exe::find_in(dir);
+    let (true, Some(exe)) = (has_data, exe) else {
+        return Err(format!("No gizmo000.dat and ssg.exe in {}", dir.display()));
+    };
+    let raw = std::fs::read(&exe).map_err(|e| format!("{}: {e}", exe.display()))?;
+    crate::exe::check(&raw).map_err(|e| format!("In {}: {e}", dir.display()))
+}
+
+/// True when `dir` holds the game.
 pub fn is_game_dir(dir: &Path) -> bool {
-    let Ok(entries) = std::fs::read_dir(dir) else { return false };
-    let names: Vec<String> =
-        entries.flatten().filter_map(|e| e.file_name().to_str().map(|n| n.to_ascii_lowercase())).collect();
-    names.iter().any(|n| n == "gizmo000.dat") && names.iter().any(|n| n == "ssg.exe")
+    check(dir).is_ok()
 }
 
 /// `dir` if it holds the game, else one of its subfolders that does (a CD or an
@@ -112,7 +123,7 @@ pub async fn ask(save_dir: &Path) -> Option<PathBuf> {
                         remember(save_dir, &dir);
                         return Some(dir);
                     }
-                    None => problem = Some(format!("No gizmo000.dat and ssg.exe in {}", chosen.display())),
+                    None => problem = Some(check(&chosen).err().unwrap_or_default()),
                 }
             }
         }
@@ -131,9 +142,29 @@ mod tests {
         std::fs::create_dir_all(&game).unwrap();
         std::fs::write(game.join("GIZMO000.DAT"), b"").unwrap();
         assert!(!is_game_dir(&game));
-        std::fs::write(game.join("SSG.EXE"), b"").unwrap();
+        std::fs::write(game.join("SSG.EXE"), dos_exe()).unwrap();
         assert!(is_game_dir(&game));
         assert_eq!(resolve(&root), Some(game.clone()));
         assert_eq!(resolve(&game), Some(game));
+    }
+
+    /// An MZ header (32 bytes) followed by a load image large enough for the data segment.
+    fn dos_exe() -> Vec<u8> {
+        let mut d = vec![0u8; 0x20 + (crate::exe::DGROUP + 0x100) * 16];
+        d[0..2].copy_from_slice(b"MZ");
+        d[8] = 2;
+        d
+    }
+
+    #[test]
+    fn a_windows_program_named_ssg_exe_is_not_the_game() {
+        let game = std::env::temp_dir().join(format!("ssg-gamedir-pe-test-{}", std::process::id()));
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::write(game.join("gizmo000.dat"), b"").unwrap();
+        let mut pe = dos_exe();
+        pe[0x3c] = 0x80;
+        pe[0x80..0x84].copy_from_slice(b"PE\0\0");
+        std::fs::write(game.join("ssg.exe"), pe).unwrap();
+        assert!(check(&game).unwrap_err().contains("Windows program"));
     }
 }

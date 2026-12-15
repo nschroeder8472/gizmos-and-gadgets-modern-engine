@@ -71,7 +71,9 @@ jobs:
           cargo build --release --locked
           pkg="$GITHUB_WORKSPACE/out/ssg-${{ steps.version.outputs.version }}-${{ matrix.name }}"
           mkdir -p "$pkg"
-          cp target/release/ssg.exe "$pkg/"
+          # not ssg.exe: that is the name of the original game's program, which the engine
+          # reads, and copying the game in beside the engine would overwrite one with the other
+          cp target/release/ssg.exe "$pkg/gizmos.exe"
           cp ../dist/PLAYING.txt "$pkg/"
 
       - name: Build and package (Linux)
@@ -81,7 +83,7 @@ jobs:
           cargo build --release --locked
           name="ssg-${{ steps.version.outputs.version }}-${{ matrix.name }}"
           mkdir -p "../$name"
-          cp target/release/ssg "../$name/"
+          cp target/release/ssg "../$name/gizmos"
           cp ../dist/PLAYING.txt "../$name/"
           # a tarball keeps the executable bit, which artifact zips drop
           tar -C .. -czf "../$name.tar.gz" "$name"
@@ -96,7 +98,7 @@ jobs:
           name="ssg-${{ steps.version.outputs.version }}-${{ matrix.name }}"
           app="../$name/Gizmos & Gadgets.app"
           mkdir -p "$app/Contents/MacOS"
-          lipo -create -output "$app/Contents/MacOS/ssg" \
+          lipo -create -output "$app/Contents/MacOS/gizmos" \
             target/aarch64-apple-darwin/release/ssg target/x86_64-apple-darwin/release/ssg
           sed "s/VERSION/${{ steps.version.outputs.version }}/g" ../dist/macos/Info.plist > "$app/Contents/Info.plist"
           cp ../dist/PLAYING.txt "../$name/"

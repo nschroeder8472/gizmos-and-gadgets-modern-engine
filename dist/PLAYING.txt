@@ -11,7 +11,8 @@ The folder of the original game, with these files (any letter case):
 
     gizmo000.dat  gizmo001.dat  gizmo002.dat  gizmo003.dat  gizmo004.dat  ssg.exe
 
-The engine never changes these files.
+The engine never changes these files. Keep the game's own ssg.exe: the engine reads it.
+The engine's program is named gizmos so the two never clash.
 
 Pointing the engine at your game
 --------------------------------
@@ -20,7 +21,7 @@ Any one of these works:
 1. Start the engine. If it does not find the game, it asks you to choose the folder.
    The choice is remembered.
 2. Put the game's files in a folder named "game" next to the engine.
-3. Pass the folder on the command line:   ssg /path/to/your/game
+3. Pass the folder on the command line:   gizmos /path/to/your/game
 4. Set the environment variable SSG_GAME_DIR to the folder.
 
 Saves and settings
@@ -46,5 +47,5 @@ Open. If macOS still refuses, run:   xattr -dr com.apple.quarantine "Gizmos & Ga
 
 Linux
 -----
-Needs X11 or Wayland with OpenGL, and ALSA for sound. Run ./ssg from a terminal or a
+Needs X11 or Wayland with OpenGL, and ALSA for sound. Run ./gizmos from a terminal or a
 file manager.

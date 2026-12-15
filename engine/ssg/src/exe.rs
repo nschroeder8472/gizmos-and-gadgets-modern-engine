@@ -18,14 +18,36 @@ pub struct Exe {
     image_start: usize,
 }
 
+/// `ssg.exe` in `dir`, in any letter case.
+pub fn find_in(dir: &Path) -> Option<std::path::PathBuf> {
+    std::fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).find(|p| {
+        p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.eq_ignore_ascii_case("ssg.exe"))
+    })
+}
+
+/// Why `raw` cannot be the original DOS `ssg.exe`, if it cannot. A Windows program (such
+/// as this engine, copied over the game's own `ssg.exe`) has a PE header, and an exe too
+/// small to hold the data segment is some other program.
+pub fn check(raw: &[u8]) -> Result<(), String> {
+    if raw.len() < 0x40 || &raw[0..2] != b"MZ" {
+        return Err("ssg.exe is not a DOS program".into());
+    }
+    let pe = u32::from_le_bytes([raw[0x3c], raw[0x3d], raw[0x3e], raw[0x3f]]) as usize;
+    if raw.get(pe..pe + 4) == Some(b"PE\0\0") {
+        return Err("ssg.exe is a Windows program, not the original DOS game (was it replaced by this engine?)".into());
+    }
+    let image_start = u16::from_le_bytes([raw[8], raw[9]]) as usize * 16;
+    if raw.len() < image_start + (DGROUP + 0x100) * 16 {
+        return Err("ssg.exe is too small to be the original game".into());
+    }
+    Ok(())
+}
+
 impl Exe {
     pub fn load(game_dir: &Path) -> Result<Self, String> {
-        let raw = std::fs::read(game_dir.join("ssg.exe"))
-            .or_else(|_| std::fs::read(game_dir.join("SSG.EXE")))
-            .map_err(|e| format!("ssg.exe: {e}"))?;
-        if raw.len() < 0x20 || &raw[0..2] != b"MZ" {
-            return Err("ssg.exe: not a DOS executable".into());
-        }
+        let path = find_in(game_dir).ok_or_else(|| format!("no ssg.exe in {}", game_dir.display()))?;
+        let raw = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        check(&raw).map_err(|e| format!("{}: {e}", path.display()))?;
         let image_start = u16::from_le_bytes([raw[8], raw[9]]) as usize * 16;
         Ok(Exe { raw, image_start })
     }

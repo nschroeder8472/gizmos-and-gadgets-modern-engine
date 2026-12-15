@@ -55,7 +55,10 @@ folder chosen before (`game_dir.txt` beside the saves), or a folder named `game`
 `super-solvers-gizmos-gadgets`, `Gizmos`, `SSG`, `data`) near the working folder or the
 executable. Failing those it asks for the folder with the system's folder picker (`rfd`)
 and keeps the choice; a folder one level above the game's also works. The folder must hold
-`gizmo000.dat` and `ssg.exe` in any letter case, and nothing in it is changed. HD art
+`gizmo000.dat` and `ssg.exe` in any letter case, and nothing in it is changed. The
+`ssg.exe` must be the original DOS program: a Windows program there (the engine itself,
+copied over it) is refused with a message, since the engine reads tables from the original.
+Packages name the engine `gizmos` so the two cannot collide. HD art
 packs, being made from the game's pictures, are not shipped either.
 
 ## Status

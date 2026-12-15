@@ -5,7 +5,7 @@
   <key>CFBundleName</key><string>Gizmos &amp; Gadgets</string>
   <key>CFBundleDisplayName</key><string>Gizmos &amp; Gadgets</string>
   <key>CFBundleIdentifier</key><string>io.github.ssg-remaster</string>
-  <key>CFBundleExecutable</key><string>ssg</string>
+  <key>CFBundleExecutable</key><string>gizmos</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleVersion</key><string>VERSION</string>
   <key>CFBundleShortVersionString</key><string>VERSION</string>
