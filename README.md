@@ -41,6 +41,23 @@ The first target is *Super Solvers: Gizmos & Gadgets* (DOS, TLC 1993), in
 The extract, palette_match and upscale steps run from the `pipeline/` directory, or with it as
 the working directory for imports.
 
+## Builds and game data
+
+`.github/workflows/build.yml` builds the engine on every push for Windows (x64), Linux
+(x64, a tarball) and macOS (a universal `Gizmos & Gadgets.app` in a tarball), runs the tests
+and uploads each package as an artifact; a tag `v*` also publishes them as a release. A
+package holds the engine and `dist/PLAYING.txt` only. No game data is built into the engine
+or shipped with it, and the tests that read game data skip when it is missing.
+
+The engine reads the player's own copy of the original game at run time
+(`engine/ssg/src/gamedir.rs`): the folder given on the command line, `SSG_GAME_DIR`, the
+folder chosen before (`game_dir.txt` beside the saves), or a folder named `game` (or
+`super-solvers-gizmos-gadgets`, `Gizmos`, `SSG`, `data`) near the working folder or the
+executable. Failing those it asks for the folder with the system's folder picker (`rfd`)
+and keeps the choice; a folder one level above the game's also works. The folder must hold
+`gizmo000.dat` and `ssg.exe` in any letter case, and nothing in it is changed. HD art
+packs, being made from the game's pictures, are not shipped either.
+
 ## Status
 
 | Stage | Status |

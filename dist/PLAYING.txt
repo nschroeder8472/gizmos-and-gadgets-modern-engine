@@ -1,0 +1,50 @@
+Super Solvers: Gizmos & Gadgets - reimplemented engine
+=======================================================
+
+This is a new engine for the 1993 game Super Solvers: Gizmos & Gadgets. It does not
+include any of the game's pictures, sounds, music or text. It plays the data files of
+your own copy of the original DOS game.
+
+What you need
+-------------
+The folder of the original game, with these files (any letter case):
+
+    gizmo000.dat  gizmo001.dat  gizmo002.dat  gizmo003.dat  gizmo004.dat  ssg.exe
+
+The engine never changes these files.
+
+Pointing the engine at your game
+--------------------------------
+Any one of these works:
+
+1. Start the engine. If it does not find the game, it asks you to choose the folder.
+   The choice is remembered.
+2. Put the game's files in a folder named "game" next to the engine.
+3. Pass the folder on the command line:   ssg /path/to/your/game
+4. Set the environment variable SSG_GAME_DIR to the folder.
+
+Saves and settings
+------------------
+Players, progress and settings are kept per user, not in the game folder:
+
+    Windows  %APPDATA%\ssg-remaster
+    macOS    ~/Library/Application Support/ssg-remaster
+    Linux    ~/.local/share/ssg-remaster  (or $XDG_DATA_HOME/ssg-remaster)
+
+game_dir.txt there holds the game folder you chose; delete it to choose again.
+
+Keys
+----
+Arrows walk, Shift runs, Space jumps, Up enters doors, Down picks up, Ctrl throws a
+banana. H changes the picture mode; [ and ] change the softness. Esc opens the exit
+dialog.
+
+macOS
+-----
+The app is not signed. The first time, right-click (or Control-click) it and choose
+Open. If macOS still refuses, run:   xattr -dr com.apple.quarantine "Gizmos & Gadgets.app"
+
+Linux
+-----
+Needs X11 or Wayland with OpenGL, and ALSA for sound. Run ./ssg from a terminal or a
+file manager.

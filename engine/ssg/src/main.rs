@@ -1,3 +1,6 @@
+// Release builds on Windows open no console window.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 //! Super Solvers: Gizmos & Gadgets, reimplemented engine.
 //!
 //! Plays the opening sequence (animated, from the original scripts), then a scene viewer.
@@ -5,7 +8,8 @@
 //! a pack is present, and maps the mouse to the original 320x200 coordinates.
 //!
 //! usage: ssg [game_dir] [hd_dir]
-//!   game_dir  folder with gizmo00N.dat and ssg.exe (default: auto-detect)
+//!   game_dir  folder with gizmo00N.dat and ssg.exe (default: SSG_GAME_DIR, the folder
+//!             chosen before, or one found nearby; else the player is asked for it)
 //!   hd_dir    folder of upscaled PNGs (optional)
 //! keys: Enter/click = next intro page, Space/Esc = skip intro, Left/Right = scene, I = replay intro,
 //!       H = toggle HD, Esc = quit
@@ -40,6 +44,7 @@ mod dialog;
 mod energy;
 mod exe;
 mod force;
+mod gamedir;
 mod gear;
 mod intro;
 mod jigsaw;
@@ -123,11 +128,18 @@ fn window_conf() -> Conf {
 #[macroquad::main(window_conf)]
 async fn main() {
     let mut args = std::env::args().skip(1);
-    let game_dir = find_dir(args.next(), &["super-solvers-gizmos-gadgets", "data", "."], "gizmo000.dat");
+    let game_arg = args.next();
     let hd_dir = find_dir(args.next(), &["upscaled/seedvr2_x4", "hd"], "1002.png");
+    // the player's own copy of the game: no game data comes with the engine
+    let game_dir = match gamedir::find(game_arg, &players::save_dir()) {
+        Some(d) => d,
+        None => match gamedir::ask(&players::save_dir()).await {
+            Some(d) => d,
+            None => return,
+        },
+    };
 
-    let mut assets = match game_dir.ok_or_else(|| "game data not found (pass the folder with gizmo000.dat)".to_string())
-        .and_then(|d| Assets::open(&d, hd_dir))
+    let mut assets = match Assets::open(&game_dir, hd_dir)
     {
         Ok(a) => a,
         Err(e) => loop {
