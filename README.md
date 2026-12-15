@@ -162,7 +162,13 @@ overlaps a jump-table spot (`state, x, new state, width, animated object`) becom
 spot's state, a jump onto that trampoline.
 The engine adds what each state needs from the object touched: the door or hole's target
 room, the hole's centre, the vent, trampoline or paddle for the align and animate commands.
-Walls (the obstacle lists) hold the player back without a state change.
+Walls (the obstacle lists, per floor level `flags, x, y, w, h`) hold the player back
+without a state change. As in the original (the Win32 version's
+`actor_process_obstacle_related`), the frame's whole rectangle is tested against the wall's,
+so height counts: the low walls by the trampolines (23 x 2 pixels at floor level) stop a
+walk, while a jump passes over them. A running jump that starts clear of a trampoline's
+jump-table spots clears it going right; going left the landing touches it and bounces the
+player up (LAND_L with flag 0x100 is state 58).
 Chimps knock the player over through the tables too: before the collision list,
 `1adb:03b0` tests the entities of DS:0x13a0 (the chimps, 2-11) that are enabled, collide,
 and share the player's room and floor; the first whose frame overlaps the player's gives

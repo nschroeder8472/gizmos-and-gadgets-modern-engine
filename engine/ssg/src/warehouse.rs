@@ -1272,20 +1272,22 @@ impl Warehouse {
         }
         let floor = p.floor;
         let cx = p.center_x();
-        let on_floor = |y: i16| kind.floor_of_rect(y) == floor;
 
         if p.is_walking() || p.is_jumping() {
-            // Walls of this floor; trampolines stand in the way unless jumped onto.
-            let walking = p.is_walking();
+            // Walls of this floor.
             // Only something on the side the player moves to stops it, so a player that
             // ends up overlapping a wall (a jump into it) can always step back out.
             let dx = p.last_dx;
             let ahead = |x: i32, w: i32| cx + HALF_BODY > x && cx - HALF_BODY < x + w && (x + w / 2 - (cx - dx)).signum() == dx.signum();
-            let blocked = room.obstacles.iter().any(|o| o.level as i32 == floor && ahead(o.b as i32, o.d as i32))
-                || (walking
-                    && room.animated.iter().any(|a| {
-                        a.coll_flags & coll::TRAMPOLINE != 0 && on_floor(a.coll.y) && ahead(a.coll.x as i32, a.coll.w as i32)
-                    }));
+            // the original tests the frame's whole rectangle against a wall's (x, y, w, h)
+            // (Win32 actor_process_obstacle_related), so the low walls by trampolines
+            // (2 pixels at floor level) stop a walk but not a jump over them
+            let (top, bottom) = p.frame_span_y();
+            let level = |o: &tlc::area::LevelRecord| top < (o.c + o.e) as i32 && bottom > o.c as i32;
+            if std::env::var_os("SSG_TRACE_WALLS").is_some() {
+                eprintln!("state {} x {} frame y {top}..{bottom}", p.state, p.x);
+            }
+            let blocked = room.obstacles.iter().any(|o| o.level as i32 == floor && level(o) && ahead(o.b as i32, o.d as i32));
             // the original holds the player at the wall in the same state
             if blocked && p.last_dx != 0 {
                 p.x -= p.last_dx;
@@ -1611,9 +1613,13 @@ impl Warehouse {
             c.wall = 0;
             if c.e.last_dx != 0 {
                 let (cx, floor, dx) = (c.e.center_x(), c.e.floor, c.e.last_dx);
+                let (top, bottom) = c.e.frame_span_y();
                 let ahead = |o: &&tlc::area::LevelRecord| {
                     let mid = o.b as i32 + o.d as i32 / 2;
-                    o.level as i32 == floor && cx + HALF_BODY > o.b as i32 && cx - HALF_BODY < (o.b + o.d) as i32 && (mid - (cx - dx)).signum() == dx.signum()
+                    o.level as i32 == floor
+                        && top < (o.c + o.e) as i32
+                        && bottom > o.c as i32
+                        && cx + HALF_BODY > o.b as i32 && cx - HALF_BODY < (o.b + o.d) as i32 && (mid - (cx - dx)).signum() == dx.signum()
                 };
                 if room.obstacles.iter().find(ahead).is_some() {
                     c.wall = dx.signum();

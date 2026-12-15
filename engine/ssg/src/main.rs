@@ -18,7 +18,7 @@
 //! SSG_SHOT_INTRO=<prefix> saves the intro every half second and exits when it ends;
 //! SSG_SHOT_SIGNIN=<prefix> saves the sign-in screen with a typed name and exits;
 //! SSG_SHOT_WALK=<prefix> plays the key script SSG_WALK (e.g. "R60 r40 J20 L60": R/L walk,
-//! r/l run, J jump, U up, D down, T throw, W wait, Mx,y a click for one frame; numbers are game frames) in room SSG_WALK_ROOM
+//! r/l run, J jump, X/x running jump right/left, U up, D down, T throw, W wait, Mx,y a click for one frame; numbers are game frames) in room SSG_WALK_ROOM
 //! ("area,room", 0-based; areas are building * 5 + level), optionally standing at SSG_WALK_AT ("floor,x"), carrying the first SSG_GIVE_PARTS parts (SSG_RACE=best or worst: straight into the race with a built vehicle; station-best or station-worst: the tube station with it), saving every 6th frame;
 //! SSG_CHIMP_AT ("floor,x") moves the level's first chimp there, walking left;
 //! SSG_TRACE_STATES=1 prints every player state change;
@@ -702,6 +702,8 @@ fn script_input(script: &str, frame: u32) -> player::Input {
                 'r' => (i.right, i.run) = (true, true),
                 'l' => (i.left, i.run) = (true, true),
                 'J' => i.jump = true,
+                'X' => (i.right, i.run, i.jump) = (true, true, true),
+                'x' => (i.left, i.run, i.jump) = (true, true, true),
                 'U' => i.up = true,
                 'D' => i.down = true,
                 'T' => i.throw = true,

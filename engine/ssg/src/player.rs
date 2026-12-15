@@ -211,6 +211,11 @@ impl Player {
         self.frame.map(|(f, _, _)| self.script.size(f).0).unwrap_or(0)
     }
 
+    /// Top and bottom (exclusive) of the current frame, drawn `dy` below the position.
+    pub fn frame_span_y(&self) -> (i32, i32) {
+        self.frame.map_or((self.y, self.y), |(f, dy, _)| (self.y + dy, self.y + dy + self.script.size(f).1))
+    }
+
     /// Horizontal centre of the current frame.
     pub fn center_x(&self) -> i32 {
         self.x + self.width() / 2
