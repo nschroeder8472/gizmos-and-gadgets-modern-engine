@@ -210,7 +210,9 @@ The mode and softness last chosen are kept in `settings.txt` beside `players.dat
 (`picture=sharp`, `softness=0.3`); SSG_SCALE and SSG_SOFTNESS override them for one run,
 and captures (SSG_SHOT*) neither read nor write the file.
 
-Window-space overlays (the help line) and screenshots come after the scaled picture.
+Window-space overlays and screenshots come after the scaled picture. The help line across
+the top is drawn in debug builds only (or with SSG_HUD=1); pressing H, [ or ] shows the
+picture mode in a small box at the bottom left for 2 seconds.
 
 ## Chimps and bananas
 

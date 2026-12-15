@@ -12,7 +12,8 @@
 //!             chosen before, or one found nearby; else the player is asked for it)
 //!   hd_dir    folder of upscaled PNGs (optional)
 //! keys: Enter/click = next intro page, Space/Esc = skip intro, Left/Right = scene, I = replay intro,
-//!       H = toggle HD, Esc = quit
+//!       H = next picture mode, [ ] = sharp mode's softness (both shown for 2 s), Esc = quit
+//! The help line across the top is drawn in debug builds only, or with SSG_HUD=1.
 //!
 //! Testing hooks: SSG_SHOT=<prefix> saves every viewer scene and exits;
 //! SSG_SHOT_INTRO=<prefix> saves the intro every half second and exits when it ends;
@@ -112,6 +113,16 @@ fn find_dir(arg: Option<String>, candidates: &[&str], probe: &str) -> Option<Pat
         }
     }
     None
+}
+
+/// The developer's help line across the top of the window: in debug builds only, or
+/// with SSG_HUD set.
+fn draw_hud(text: &str) {
+    static SHOW: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *SHOW.get_or_init(|| cfg!(debug_assertions) || std::env::var_os("SSG_HUD").is_some()) {
+        draw_rectangle(0.0, 0.0, screen_width(), 26.0, Color::new(0.0, 0.0, 0.0, 0.6));
+        draw_text(text, 8.0, 19.0, 22.0, WHITE);
+    }
 }
 
 fn window_conf() -> Conf {
@@ -259,12 +270,15 @@ async fn main() {
         if is_key_pressed(KeyCode::H) {
             present.mode = present.mode.next(assets.has_hd());
             assets.use_hd = present.mode == present::Mode::Hd;
+            present.show_mode();
         }
         if is_key_pressed(KeyCode::LeftBracket) {
             present.soften(-0.1);
+            present.show_mode();
         }
         if is_key_pressed(KeyCode::RightBracket) {
             present.soften(0.1);
+            present.show_mode();
         }
         let now = settings::Settings { picture: present.mode, softness: present.softness };
         if now != saved && !capture {
@@ -365,8 +379,7 @@ async fn main() {
             pz.draw(&mut assets, &scr);
             let hud = format!("{} puzzle {}  {mode}   {}", pz.kind().name(), pz.number() + 1, pz.help());
             present.finish();
-            draw_rectangle(0.0, 0.0, screen_width(), 26.0, Color::new(0.0, 0.0, 0.0, 0.6));
-            draw_text(&hud, 8.0, 19.0, 22.0, WHITE);
+            draw_hud(&hud);
             if let Some(prefix) = &puzzle_shot {
                 frame += 1;
                 if frame % 10 == 0 {
@@ -528,8 +541,7 @@ async fn main() {
             let at = wh.player.as_ref().map(|p| format!(" x {} y {} state {}", p.x, p.y, p.state)).unwrap_or_default();
             let hud = format!("{who}building {} level {} room {}/{}  {}{at}  {mode}   arrows walk, Shift run, Space jump, Ctrl throw, Down pick up, Up door, P puzzle, PgUp/PgDn room, Home/End level, V viewer, Esc quit", wh.level / 5 + 1, wh.level % 5 + 1, wh.room, wh.room_count(), wh.status());
             present.finish();
-            draw_rectangle(0.0, 0.0, screen_width(), 26.0, Color::new(0.0, 0.0, 0.0, 0.6));
-            draw_text(&hud, 8.0, 19.0, 22.0, WHITE);
+            draw_hud(&hud);
             if let Some(prefix) = &walk_shot {
                 frame += 1;
                 if frame % 6 == 0 {
@@ -600,8 +612,7 @@ async fn main() {
         let who = player.as_deref().map(|p| format!("player {p}  ")).unwrap_or_default();
         let hud = format!("{who}{name}  [{pic:04x}]  {mode}  {mouse}   <-/-> scene, I intro, H picture mode, [ ] softness, Esc quit");
         present.finish();
-        draw_rectangle(0.0, 0.0, screen_width(), 26.0, Color::new(0.0, 0.0, 0.0, 0.6));
-        draw_text(&hud, 8.0, 19.0, 22.0, WHITE);
+        draw_hud(&hud);
         if let Some(prefix) = &shot {
             frame += 1;
             if frame % 3 == 0 {

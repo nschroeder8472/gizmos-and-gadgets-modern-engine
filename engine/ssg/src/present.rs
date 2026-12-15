@@ -67,7 +67,12 @@ pub struct Presenter {
     sharp: Option<Material>,
     /// A frame is being drawn into the render target and not yet shown.
     pending: bool,
+    /// Until when (in `get_time` seconds) the picture mode is shown over the game.
+    note_until: f64,
 }
+
+/// How long the picture mode stays on screen after H, [ or ].
+const NOTE_SECONDS: f64 = 2.0;
 
 impl Presenter {
     pub fn new(mode: Mode, softness: f32) -> Self {
@@ -98,7 +103,12 @@ impl Presenter {
             eprintln!("sharp filter unavailable: {e:?}");
         }
         let softness = softness.clamp(0.0, 1.0);
-        Presenter { mode, softness, target, material: material.ok(), sharp: sharp.ok(), pending: false }
+        Presenter { mode, softness, target, material: material.ok(), sharp: sharp.ok(), pending: false, note_until: 0.0 }
+    }
+
+    /// Shows the picture mode in a corner of the window for a moment.
+    pub fn show_mode(&mut self) {
+        self.note_until = get_time() + NOTE_SECONDS;
     }
 
     /// The mode for the help line, with the softness in sharp mode.
@@ -170,6 +180,21 @@ impl Presenter {
             DrawTextureParams { dest_size: Some(vec2(LOGICAL_W, LOGICAL_H) * window.scale), flip_y: FLIP_TARGET, ..Default::default() },
         );
         gl_use_default_material();
+        if get_time() < self.note_until {
+            self.draw_note();
+        }
+    }
+
+    /// The picture mode in a small box at the bottom left of the window.
+    fn draw_note(&self) {
+        let text = format!("Picture: {}", self.label());
+        let size = 22.0;
+        let m = measure_text(&text, None, size as u16, 1.0);
+        let (pad, margin) = (8.0, 12.0);
+        let (w, h) = (m.width + pad * 2.0, size + pad);
+        let (x, y) = (margin, screen_height() - margin - h);
+        draw_rectangle(x, y, w, h, Color::new(0.0, 0.0, 0.0, 0.7));
+        draw_text(&text, x + pad, y + pad / 2.0 + m.offset_y, size, WHITE);
     }
 }
 

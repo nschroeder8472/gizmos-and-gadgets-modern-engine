@@ -32,7 +32,7 @@ jobs:
           - name: linux-x64
             os: ubuntu-22.04
           - name: macos-universal
-            os: macos-14
+            os: macos-latest
     defaults:
       run:
         shell: bash
