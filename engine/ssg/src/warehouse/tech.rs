@@ -14,7 +14,7 @@ use std::rc::Rc;
 use macroquad::prelude::*;
 use tlc::{Palette, ResourceId};
 
-use super::Warehouse;
+use super::{Message, Warehouse};
 use crate::anim::{Actor, Rng};
 use crate::assets::{Assets, PicRef};
 use crate::screen::Screen;
@@ -110,17 +110,11 @@ impl Tech {
     }
 }
 
-/// A message resource's text (a group: its sub 1), on one line.
-fn message_text(assets: &Assets, id: u16) -> Option<String> {
+/// A message resource (a group: sub 0 the title, sub 1 the text) as a message box.
+fn message_text(assets: &Assets, id: u16) -> Option<Message> {
     let subs = assets.res.get(ResourceId(id)).ok()?.group().ok()?;
-    let text: String = subs
-        .get(1)?
-        .data
-        .iter()
-        .take_while(|&&c| c != 0)
-        .map(|&c| if c < 0x20 || c > 0x7e { ' ' } else { c as char })
-        .collect();
-    Some(text.split_whitespace().collect::<Vec<_>>().join(" "))
+    let s = |i: usize| -> Vec<u8> { subs.get(i).map(|r| r.data.iter().copied().take_while(|&c| c != 0).collect()).unwrap_or_default() };
+    Some(Message::Text { title: s(0), body: s(1) })
 }
 
 impl Warehouse {
@@ -148,8 +142,8 @@ impl Warehouse {
             a.tick(rng);
         }
         if std::mem::take(&mut tech.first) && all_won {
-            if let Some(t) = message_text(assets, ALL_WON) {
-                self.message = Some((t, 10 * 36));
+            if let Some(m) = message_text(assets, ALL_WON) {
+                self.messages.push(m);
             }
         }
     }
@@ -175,8 +169,8 @@ impl Warehouse {
     /// best, unless all five are won.
     pub fn choose_building(&mut self, assets: &mut Assets, building: usize) {
         if self.best[building] >= 4 {
-            if let Some(t) = message_text(assets, BUILDING_DONE) {
-                self.message = Some((t, 8 * 36));
+            if let Some(m) = message_text(assets, BUILDING_DONE) {
+                self.messages.push(m);
             }
             return;
         }

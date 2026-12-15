@@ -1,5 +1,7 @@
 //! The game's message boxes (`3f56:0000` lays one out, `3f56:0389` draws it, `3f56:0655`
-//! runs it), here the Yes / No box of `3f56:0bb6` that the exit dialog uses.
+//! runs it): the Yes / No box of `3f56:0bb6` that the exit dialog uses, and the box
+//! without buttons of `3f56:0b1c` that shows the new player hints, the rank reached after
+//! a race and the Technology Center's notes, closed by Enter.
 //!
 //! A message resource is a group: sub 0 the title, sub 1 the text, sub 2 a word that is 0
 //! when "No" is the highlighted button (`4106:0000`). The box is centred, white (colour
@@ -19,6 +21,9 @@ pub const EXIT: u16 = 0x1064;
 const FONT: usize = 0;
 const WRAP: i16 = 0x118;
 const FOOTER: u16 = 0x3e38;
+/// "New Player Hint" and "Press <Enter> to continue." (`1e3d:0025`).
+const HINT_TITLE: u16 = 0x2462;
+const CONTINUE: u16 = 0x2472;
 const LABELS: u16 = 0x3dea;
 const KEYS: u16 = 0x3e16;
 const WHITE_INDEX: u8 = 0xf;
@@ -140,6 +145,46 @@ impl Dialog {
         Some(Dialog { title, lines, footer, labels, keys, selected: if yes_first { 0 } else { 1 }, layout, text, fh })
     }
 
+    /// A box without buttons: `title` (none when empty) over `body`, whose carriage
+    /// returns break lines, and "Press <Enter> to continue." under it.
+    pub fn notice(assets: &Assets, title: &[u8], body: &[u8]) -> Option<Self> {
+        let text = Text::load(assets);
+        let font = text.fonts.get(FONT)?.clone();
+        let fh = font.line_height() as i32;
+        let lines: Vec<Vec<u8>> = body
+            .split(|&c| c == b'\r' || c == b'\n')
+            .flat_map(|p| if p.is_empty() { vec![Vec::new()] } else { font.wrap(p, WRAP) })
+            .collect();
+        let text_w = lines.iter().map(|l| font.width(l) as i32).max().unwrap_or(0);
+        let footer = ds_str(assets, CONTINUE);
+        let layout = layout(
+            fh,
+            (!title.is_empty()).then(|| font.width(title) as i32),
+            text_w,
+            lines.len() as i32 * fh,
+            (!footer.is_empty()).then(|| font.width(&footer) as i32),
+            &[],
+        );
+        Some(Dialog { title: title.to_vec(), lines, footer, labels: Vec::new(), keys: Vec::new(), selected: 0, layout, text, fh })
+    }
+
+    /// A new player hint: message resource `id` is a note for the designers and the text,
+    /// each after a 0xff (`1e3d:0025`).
+    pub fn hint(assets: &Assets, id: u16) -> Option<Self> {
+        let r = assets.res.get(ResourceId(id)).ok()?;
+        let body: Vec<u8> = r.data.split(|&c| c == 0xff).nth(2)?.iter().copied().take_while(|&c| c != 0).collect();
+        Self::notice(assets, &ds_str(assets, HINT_TITLE), &body)
+    }
+
+    /// A box without buttons closes on Enter, Space, Esc or a click.
+    pub fn closed(&self) -> bool {
+        is_key_pressed(KeyCode::Enter)
+            || is_key_pressed(KeyCode::KpEnter)
+            || is_key_pressed(KeyCode::Space)
+            || is_key_pressed(KeyCode::Escape)
+            || is_mouse_button_pressed(MouseButton::Left)
+    }
+
     /// `3f56:0655`'s keys and the mouse: Some once a button is chosen or Esc pressed.
     pub fn update(&mut self, scr: &Screen) -> Option<Answer> {
         let answer = |i: usize| if i == 0 { Answer::Yes } else { Answer::No };
@@ -252,5 +297,18 @@ mod tests {
         assert_eq!(bx + bw + 10, l.x + l.w - 6);
         assert_eq!((bw, bh), (38, 10));
         assert_eq!(l.buttons[0].0 + bw + 10, bx);
+    }
+}
+#[cfg(test)]
+mod notice_strings {
+    #[test]
+    fn hint_title_and_footer_come_from_the_exe() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../super-solvers-gizmos-gadgets");
+        let Ok(a) = crate::assets::Assets::open(&dir, None) else { return };
+        assert_eq!(super::ds_str(&a, super::HINT_TITLE), b"New Player Hint");
+        assert_eq!(super::ds_str(&a, super::CONTINUE), b"Press \x18 to continue.");
+        // the hint sound's FM record
+        let r = a.res.get(tlc::ResourceId(0x1057)).unwrap();
+        assert!(tlc::bmf::Bmf::parse(&r.data).is_ok());
     }
 }

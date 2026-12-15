@@ -173,7 +173,7 @@ shader (`engine/ssg/src/present.rs`). H cycles the modes; SSG_SCALE picks the fi
   window pixel on a boundary between two source pixels is blended (sharp bilinear), so
   text and small sprites keep their single-pixel detail at any window size.
   The [ and ] keys (or SSG_SOFTNESS=0-1) widen that blend in steps of 10%, up to plain
-  bilinear filtering at 100%.
+  bilinear filtering at 100%; it starts at 30%.
 - **Smooth**: an edge-directed pixel-art filter in the style of Hyllian's xBR, written for
   this engine. For each corner of each pixel it compares the colour differences along the
   two diagonals of the 4x4 neighbourhood, and where an edge runs through the corner it
@@ -187,8 +187,7 @@ The mode and softness last chosen are kept in `settings.txt` beside `players.dat
 (`picture=sharp`, `softness=0.3`); SSG_SCALE and SSG_SOFTNESS override them for one run,
 and captures (SSG_SHOT*) neither read nor write the file.
 
-Window-space overlays (the help line, messages) and screenshots come after the scaled
-picture.
+Window-space overlays (the help line) and screenshots come after the scaled picture.
 
 ## Chimps and bananas
 
@@ -301,15 +300,26 @@ hardware palette shows it in the screen's colours.
   (`2dee:01a0`). Of a body's colours base..base + 7k, colour base + j becomes
   0x20 + 7 x variant + j / k, base being word 7 + part % 4 of the record.
 - When as many needed parts are on the vehicle as the area needs kinds (DS:0x4584 = word
-  3), the light by the race door comes on (`00a6`, animation 0x1d, picture 0x26 at 0x132,
-  0x50; 0x25 off) and 100 points are given once (DS:0x4586), without the score sound.
+  3), the light by the race door comes on (`00a6`, picture 0x26 at 0x132, 0x50; 0x25 off),
+  the race door opens (animation 0x1d, frames x01 0x1e, sequence 0; sequence 1 closes it
+  when a part is taken off) and 100 points are given once (DS:0x4586), without the score
+  sound. The animation's last frame stays on the screen. A vehicle already complete on
+  arrival opens the door at once, without the sounds (`00a6(0)`).
+- The player arrives out of the tube (animation 0x1b, sequence 1, frames x01 0x1c), whose
+  last frame, the player standing by it, stays on the screen until the player leaves
+  (sequence 0 starts from that frame).
 - The blue screen (0xed, 0x24, 0x2e x 0x1e) opens the terminal (`1894`); the race door
   (0x128, 0x6b) starts the race when the vehicle is complete, else shows help 0x1054; the
   green tube (0xd, 0x22, 0x1e x 0x82) or Up leaves (animation 0x1b, sequence 0), back down
   the green pipe to the room the player came from.
 - Sounds (x01 0x29): 1 a part picked up or put on, 2 recycling, 3 a part taken off, 4 an
   arrow, 5 the conveyor running (when neither 4 nor 5 plays), 6 the conveyor stopping, 10
-  on arrival, 12 paint, 13 and 14 the light.
+  on arrival, 12 paint, 13 and 14 the light. The room loop frees its sounds
+  (`1cdd:027d`, which stops them with `1bb4:0d8f`) before the station opens, and the
+  station frees its own when the player leaves, so the pipe's sound does not play on
+  under the tube's.
+- Help 0x1046 is put off by 0x490 ticks (8 seconds) when the station opens (`3060:0037`
+  from `2dee:0c89`); the engine shows it then only if the player is still in the station.
 - Parts are unpacked pictures; the key colour in their header (1) is transparent.
 
 The terminal (`2dee:1894`) grows open with pictures 0x13-0x18 at the places listed at
@@ -352,8 +362,10 @@ The board (`2fcb:0325`, background 0x1076): "1st -" and "2nd -" with the names, 
 (x01 0x1078) over the signs that do not apply, animations 0x1074 and 0x1079 (won) or
 0x107b and 0x1072 (lost), then the crowd 0x107d and the flag 0x107f + 2 x level, music
 0x1089 or 0x108b. A win adds DS:I 0x1071[races won - 1] x 1000 points over 50 frames and
-shows the rank message (x01 0x1070; ranks DS:0x1f7c, scores DS:0x1f9c); a loss shows help
-0x104f. The signs (DS:0x22fe, `2fcb:0573`): rerun race, next level (after a win, below level
+shows the rank message (x01 0x1070; ranks DS:0x1f7c, scores DS:0x1f9c) in a message box
+(`3f56:0b1c`); a loss shows help 0x104f. The message's pieces switch the colour of the
+rank and the score with 0xff 3 c 0xff; the engine leaves these codes out and draws the
+whole text black. The signs (DS:0x22fe, `2fcb:0573`): rerun race, next level (after a win, below level
 5), workshop (after a loss, back to the tube station), Tech Center, exit (the exit
 dialog). The animations' last frames stay on the screen with the signs (the screen
 is not redrawn).
@@ -418,6 +430,14 @@ highlighted. The box (`3f56:0000` lays it out, `3f56:0389` draws it) uses font 0
   highlight, Enter chooses it, Esc goes back.
 - Yes saves the game and ends the program.
 
+The new player hints (`1e3d:0025`, once per game; message resources of type `H` from 0x1043: a
+designers' note and the text, each after a 0xff, carriage returns breaking lines) use the
+same box without buttons (`3f56:0b1c`), titled "New Player Hint" (DS:0x2462) with the
+footer "Press [Enter] to continue." (DS:0x2472, glyph 0x18), and play sound 0x1056
+(priority 0x32). The rank message after a race and the Technology Center's messages
+0x106d and 0x106e use it too. The game waits while it is up; Enter, Space, Esc or a click
+closes it.
+
 ### Status bar
 
 Segment 1a04 draws the bar under the room (y 165-199, colour 0x16 with a two-pixel line of
@@ -444,7 +464,9 @@ recoloured to the row's colours, from the table at DS:0x131a: 0x10-0x12 (red) an
   again: on entering a room, when a part is recycled or lost, or on the first frame a
   direction key is held (`18f5:029b` reads the keys with `198d:02b8`, which sets
   DS:0x16cf, and the frame's `1a04:0b69` then draws the labels and numbers). A number that
-  changes in the meantime is drawn over it.
+  changes in the meantime is drawn over it. Difference: the engine keeps the name of a
+  part picked up in a room for 5 seconds or until the next one, whatever keys are held,
+  and draws no numbers over it.
 - Clicking a part in the list picks it up (`1a04:090e`); it follows the mouse inside the bar.
   Dropping it on the can recycles it (`1a04:0a82`): it gets flag 0x4000, goes back to a
   random room, and help message 0x1049 is shown the first time.

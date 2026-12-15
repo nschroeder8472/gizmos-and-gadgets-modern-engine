@@ -34,6 +34,8 @@ const SOUND_BANANAS: usize = 5;
 const SOUND_SCROLL: usize = 6;
 
 pub const TOP: f32 = 165.0;
+/// How long a picked-up part's name stays: 5 seconds of game frames (4 ticks of 1/146 s).
+const NAME_FRAMES: u32 = 5 * crate::anim::TICKS_PER_SECOND / crate::anim::TICKS_PER_FRAME;
 const FILL: u8 = 0x16;
 const LINE: u8 = 0x17;
 
@@ -79,10 +81,15 @@ pub struct StatusBar {
     visible: Vec<bool>,
     /// Values on screen: parts needed, bananas, score.
     shown: Option<[u32; 3]>,
-    /// The name of the last part taken or picked from the list, over the labels until the
-    /// bar is drawn again (`1a04:0a11`), which happens on the first frame a direction key
-    /// is held; rows whose digits changed since are drawn over it.
-    name: Option<(Vec<u8>, [bool; 3])>,
+    /// The name of the last part taken or picked from the list, over the labels and
+    /// numbers. The original keeps it until the bar is drawn again (`1a04:0a11`), which
+    /// happens on the first frame a direction key is held, and draws a row whose digits
+    /// changed over it. Here the name of a part picked up stays for `NAME_FRAMES` or until
+    /// the next one, whatever the player does, and no digits are drawn over it.
+    name: Option<Vec<u8>>,
+    /// Game frames left for a picked-up part's name; 0 for a name that stays until the bar
+    /// is drawn again.
+    name_frames: u32,
     /// The list entry being dragged.
     pub dragging: Option<usize>,
 }
@@ -96,6 +103,7 @@ impl StatusBar {
             visible: Vec::new(),
             shown: None,
             name: None,
+            name_frames: 0,
             dragging: None,
         }
     }
@@ -104,14 +112,34 @@ impl StatusBar {
         self.sounds.play(index, SOUND_PRIORITY, false);
     }
 
-    /// The bar is drawn again (`1a04:0b69` flag 0x8000): the name goes.
+    /// The bar is drawn again (`1a04:0b69` flag 0x8000): the name goes, unless it is a
+    /// picked-up part's name still in its time.
     pub fn redraw(&mut self) {
-        self.name = None;
+        if self.name_frames == 0 {
+            self.name = None;
+        }
     }
 
-    /// A part's name over the labels (`1a04:0754`).
+    /// The bar is set up anew: any name goes.
+    fn clear(&mut self) {
+        self.name = None;
+        self.name_frames = 0;
+    }
+
+    /// A part's name over the labels (`1a04:0754`), until the bar is drawn again.
     pub fn show_name(&mut self, name: Vec<u8>) {
-        self.name = Some((name, [false; 3]));
+        self.name = Some(name);
+        self.name_frames = 0;
+    }
+
+    /// One game frame: a picked-up part's name runs out.
+    pub fn tick(&mut self) {
+        if self.name_frames > 0 {
+            self.name_frames -= 1;
+            if self.name_frames == 0 {
+                self.name = None;
+            }
+        }
     }
 
     /// The numbers changed without their sounds (`12e0:0ace` without flag 4).
@@ -127,11 +155,6 @@ impl StatusBar {
             }
             if now[1] != old[1] {
                 self.play(SOUND_BANANAS);
-            }
-            if let Some((_, over)) = self.name.as_mut() {
-                for i in 0..3 {
-                    over[i] |= now[i] != old[i];
-                }
             }
         }
         self.shown = Some(now);
@@ -157,7 +180,8 @@ impl StatusBar {
         let Some(last) = items.len().checked_sub(1) else { return };
         let w = Self::widths(items);
         self.visible = layout(&w, last, Dir::Both);
-        self.name = Some((items[last].name.clone(), [false; 3]));
+        self.name = Some(items[last].name.clone());
+        self.name_frames = NAME_FRAMES;
     }
 
     /// A part left the list (a chimp took it, or it was recycled; `1a04:0823`, `0a82`).
@@ -175,7 +199,7 @@ impl StatusBar {
     /// The list on a new level or after a load.
     pub fn reset(&mut self, items: &[Item]) {
         self.dragging = None;
-        self.redraw();
+        self.clear();
         self.visible = if items.is_empty() { Vec::new() } else { layout(&Self::widths(items), 0, Dir::Next) };
     }
 
@@ -233,7 +257,7 @@ impl StatusBar {
                 if r.contains(at) {
                     self.play(SOUND_TAKE);
                     self.dragging = Some(i);
-                    self.name = Some((items[i].name.clone(), [false; 3]));
+                    self.show_name(items[i].name.clone());
                     break;
                 }
             }
@@ -255,18 +279,15 @@ impl StatusBar {
         let pics = assets.frame_indices(ResourceId(PICTURES));
         let pic = |assets: &mut Assets, i: usize| pics.get(i).and_then(|&s| assets.sprite(PicRef::sub(PICTURES, s as u16), pal));
         let values = self.shown.unwrap_or_default();
-        let over = self.name.as_ref().map(|(_, o)| *o);
-        for (row, &(label, y, x, n, scheme)) in ROWS.iter().enumerate() {
-            if over.is_none() {
+        if self.name.is_none() {
+            for (row, &(label, y, x, n, scheme)) in ROWS.iter().enumerate() {
                 if let Some(s) = pic(assets, label) {
                     scr.draw(&s, vec2(LABEL_X, y));
                 }
-            }
-            if over.is_none_or(|o| o[row]) {
                 self.draw_digits(assets, scr, pal, values[row], vec2(x, y), n, scheme);
             }
         }
-        if let Some((name, _)) = &self.name {
+        if let Some(name) = &self.name {
             let font = 1.min(self.text.fonts.len().saturating_sub(1));
             let lines = self.text.fonts.get(font).map(|f| f.wrap(name, 0x66)).unwrap_or_default();
             let lh = self.text.fonts.get(font).map(|f| f.line_height() as f32).unwrap_or(9.0);

@@ -209,6 +209,13 @@ impl Group {
         Group { id, handles }
     }
 
+    /// One sound resource (`1cdd:01e0`): the FM record is the one after `id`.
+    pub fn single(assets: &Assets, id: u16) -> Self {
+        let bmf = assets.res.get(ResourceId(id + 1)).ok().and_then(|r| Bmf::parse(&r.data).ok());
+        let handles = with(|d, _| vec![bmf.map(|b| d.load(Arc::new(b)))]);
+        Group { id, handles }
+    }
+
     fn handle(&self, index: usize) -> Option<Handle> {
         self.handles.get(index).copied().flatten()
     }
@@ -647,10 +654,17 @@ impl WarehouseMusic {
     pub fn enter_room(&mut self, assets: &Assets, room: usize, chimps: usize, level: usize) {
         if room == 0 {
             self.music.stop();
+            // 12e0:0619 frees the room sounds (1cdd:027d) before the station opens, which
+            // stops them (1bb4:0d8f): the pipe's sound does not play on under the tube's
+            scene_stop_all();
             self.enter_station(assets);
             return;
         }
-        if self.station.take().is_some() || self.room_group.is_none() {
+        if self.station.take().is_some() {
+            // 2dee:1a90 frees the station's sounds the same way when the player leaves
+            scene_stop_all();
+        }
+        if self.room_group.is_none() {
             // 12e0:0619: the room loop loads its sounds
             set_scene(Some(Group::load(assets, 0x1039)));
             self.room_group = Some(0x1039);

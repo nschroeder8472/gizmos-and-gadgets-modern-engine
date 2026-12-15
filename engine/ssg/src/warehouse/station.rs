@@ -12,7 +12,8 @@
 //!   (`10c9`); dropped back on the shelf it returns there. Clicking a piece on the vehicle
 //!   takes that part off again (`1330`).
 //! - When as many needed parts are on the vehicle as the area needs kinds, the light by
-//!   the race door comes on (`00a6`, animation 0x1d) and 100 points are given once.
+//!   the race door comes on and the door opens (`00a6`, animation 0x1d, whose last frame
+//!   stays) and 100 points are given once; a part taken off closes it again.
 //! - The blue screen opens the terminal (`1894`), the green tube (or Up) leaves.
 //!
 //! Sounds of x01 0x29: 1 a part picked up or put on the vehicle, 2 recycling, 3 a part
@@ -55,7 +56,8 @@ const SECTORS: u16 = 0xb2;
 const BADGES: u16 = 0x1a;
 const BADGE_X: u16 = 0x22e2;
 const BADGE_Y: u16 = 0x22ec;
-/// The light by the race door: off, on, and its animation.
+/// The light by the race door, off and on, and the door's animation (sequence 0 opens it,
+/// 1 closes it).
 const LIGHT_OFF: u16 = 0x25;
 const LIGHT_ON: u16 = 0x26;
 const LIGHT_AT: Vec2 = Vec2 { x: 0x132 as f32, y: 0x50 as f32 };
@@ -102,9 +104,14 @@ pub(super) struct Station {
     drag: Option<Drag>,
     light_on: bool,
     light: Option<Actor>,
+    /// The race door after its animation: its last frame stays on the screen.
+    door: Option<Actor>,
     gears: Vec<Actor>,
     /// The player arriving (false) or leaving (true) by tube.
     tube: Option<(Actor, bool)>,
+    /// The player standing by the tube once arrived: the last frame of the arrival, which
+    /// stays on the screen until the player leaves (sequence 0 starts from it).
+    standing: Option<Actor>,
     terminal: Option<Terminal>,
     keys: (bool, bool, bool),
     rng: Rng,
@@ -176,17 +183,27 @@ impl Warehouse {
             index: 0,
             scroll: 0,
             drag: None,
-            // 2dee:00a6(0): a complete vehicle has its light on at once, without a sound
+            // 2dee:00a6(0): a complete vehicle opens the race door on arrival, without a sound
             light_on: complete,
-            light: None,
+            light: if complete {
+                actor(assets, LIGHT_ANIM).map(|mut a| {
+                    a.set_sequence(0);
+                    a
+                })
+            } else {
+                None
+            },
+            door: None,
             gears,
             tube,
+            standing: None,
             terminal: None,
             keys: (true, true, true),
             rng: Rng::new(self.rng.next()),
             leave: false,
         });
-        self.hint(assets, HINT_STATION);
+        // the station loop (2dee:0c89) puts it off by 0x490 ticks (8 seconds)
+        self.hint_after(HINT_STATION, 0x490 / crate::anim::TICKS_PER_FRAME);
     }
 
     fn vehicle_complete(&self) -> bool {
@@ -222,7 +239,7 @@ impl Warehouse {
         if let Some(l) = st.light.as_mut() {
             l.tick(&mut rng);
             if l.finish != Finish::Running {
-                st.light = None;
+                st.door = st.light.take();
             }
         }
         let edges = (input.left && !st.keys.0, input.right && !st.keys.1, input.up && !st.keys.2);
@@ -231,10 +248,11 @@ impl Warehouse {
             a.tick(&mut rng);
             if a.finish != Finish::Running {
                 let leaving = *leaving;
-                st.tube = None;
+                let (a, _) = st.tube.take().unwrap();
                 if leaving {
                     return true;
                 }
+                st.standing = Some(a);
             }
             return false;
         }
@@ -265,6 +283,7 @@ impl Warehouse {
             if let Some(mut a) = actor(assets, LIGHT_ANIM) {
                 a.set_sequence(st.light_on as usize);
                 st.light = Some(a);
+                st.door = None;
             }
             st.light_on = complete;
             scene_play(SOUND_LIGHT, false, 3);
@@ -302,6 +321,7 @@ impl Warehouse {
     fn station_leave(&mut self, assets: &mut Assets) {
         let Some(st) = self.station.as_mut() else { return };
         st.leave = true;
+        st.standing = None;
         st.tube = actor(assets, TUBE_ANIM).map(|mut a| {
             a.set_sequence(0);
             (a, true)
@@ -539,7 +559,9 @@ impl Warehouse {
         let st = self.station.as_ref().unwrap();
         let mut actors: Vec<&Actor> = Vec::new();
         actors.extend(st.light.iter());
+        actors.extend(st.door.iter());
         actors.extend(st.tube.iter().map(|(a, _)| a));
+        actors.extend(st.standing.iter());
         let shown: Vec<(PicRef, Vec2)> =
             actors.iter().filter_map(|a| a.picture().map(|p| (p, vec2(a.pos.0 as f32, a.pos.1 as f32)))).collect();
         for (p, at) in shown {

@@ -163,8 +163,11 @@ pub struct Warehouse {
     /// In the tube station: the room to return to.
     station_return: Option<usize>,
     clock: f64,
-    /// A notice shown over the room, with the game frames left to show it.
-    pub message: Option<(String, u32)>,
+    /// Message boxes waiting to be shown over the screen, first first; the game stops
+    /// while one is up, as in the original's modal `3f56:0b1c`.
+    pub messages: Vec<Message>,
+    /// A hint put off (`3060:0037`): its id and the game frames left.
+    delayed_hint: Option<(u16, u32)>,
     /// A closed puzzle door the player walked into: (room, static object index).
     pub puzzle_request: Option<(usize, usize)>,
     chimp_views: Vec<View>,
@@ -238,6 +241,14 @@ pub struct Warehouse {
     pub levels: [Option<crate::save::LevelState>; 3],
     /// The kept state this level was resumed from (for the words the engine does not model).
     resumed: Option<crate::save::LevelState>,
+}
+
+/// A message box for the main loop to show.
+pub enum Message {
+    /// A new player hint: the message resource.
+    Hint(u16),
+    /// A box with an optional title (empty for none) and its text.
+    Text { title: Vec<u8>, body: Vec<u8> },
 }
 
 /// A package lying in a room: a vehicle part, or bananas.
@@ -416,7 +427,8 @@ impl Warehouse {
             using: None,
             station_return: None,
             clock: 0.0,
-            message: None,
+            messages: Vec::new(),
+            delayed_hint: None,
         };
         w.load(assets);
         w
@@ -602,16 +614,22 @@ impl Warehouse {
         self.kinds_needed.saturating_sub(kinds.len() as u32)
     }
 
-    /// A first-time help message (`0e3d:002a`): its text after the title, once a game.
-    fn hint(&mut self, assets: &Assets, id: u16) {
+    /// A new player hint (`1e3d:0025`), once a game: a message box titled "New Player
+    /// Hint" with the sound 0x1056.
+    fn hint(&mut self, _assets: &Assets, id: u16) {
         if self.hints_shown.contains(&id) {
             return;
         }
         self.hints_shown.push(id);
-        let Ok(r) = assets.res.get(ResourceId(id)) else { return };
-        let body = r.data.split(|&c| c == 0xff).nth(2).unwrap_or(&[]);
-        let text: String = body.iter().take_while(|&&c| c != 0).map(|&c| if c == b'\r' { ' ' } else { c as char }).collect();
-        self.message = Some((text.split_whitespace().collect::<Vec<_>>().join(" "), 8 * 36));
+        self.messages.push(Message::Hint(id));
+    }
+
+    /// `3060:0037`: a hint shown after `frames` game frames, if the player is still in
+    /// the tube station then.
+    fn hint_after(&mut self, id: u16, frames: u32) {
+        if !self.hints_shown.contains(&id) {
+            self.delayed_hint = Some((id, frames));
+        }
     }
 
     /// The mouse over the status bar: scrolling the list, dragging a part to the can.
@@ -803,7 +821,7 @@ impl Warehouse {
         if level_changed {
             // Chimp kinds change with the level.
             let mut fresh = Warehouse::new(assets, self.level, room);
-            fresh.message = None;
+            fresh.messages.clear();
             fresh.score = self.score;
             fresh.races_won = self.races_won;
             fresh.area_colors = self.area_colors;
@@ -972,15 +990,21 @@ impl Warehouse {
 
     fn game_frame(&mut self, assets: &mut Assets, input: Input) {
         // 198d:02b8 sets DS:0x16cf while a direction key is held (DS:0x218), and the
-        // frame's 1a04:0b69 then draws the labels and numbers over a part's name.
+        // frame's 1a04:0b69 then draws the labels and numbers over a part's name; here a
+        // picked-up part's name stays its time instead (StatusBar::tick).
         if input.left || input.right || input.up || input.down || input.jump {
             self.status.redraw();
         }
+        self.status.tick();
         self.status.values([self.parts_needed(), self.bananas_left, self.score]);
-        if let Some((_, left)) = self.message.as_mut() {
+        if let Some((id, left)) = self.delayed_hint.as_mut() {
             *left = left.saturating_sub(1);
             if *left == 0 {
-                self.message = None;
+                let id = *id;
+                self.delayed_hint = None;
+                if self.station.is_some() && self.station_return.is_some() && !self.in_race() && !self.in_tech() {
+                    self.hint(assets, id);
+                }
             }
         }
         if self.in_tech() {

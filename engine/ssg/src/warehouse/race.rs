@@ -717,19 +717,33 @@ impl Warehouse {
             return;
         }
         let Some(subs) = assets.res.get(ResourceId(RANK_TEXT)).ok().and_then(|r| r.group().ok()) else { return };
-        let part = |i: usize| -> String {
-            subs.get(i).map(|r| r.data.iter().take_while(|&&c| c != 0).map(|&c| if c < 0x20 || c > 0x7e { ' ' } else { c as char }).collect()).unwrap_or_default()
+        // the pieces switch the colour for the rank and the score with 0xff 3 c 0xff,
+        // which the box here leaves out
+        let part = |i: usize| -> Vec<u8> {
+            let d: Vec<u8> = subs.get(i).map(|r| r.data.iter().copied().take_while(|&c| c != 0).collect()).unwrap_or_default();
+            let mut out = Vec::new();
+            let mut code = false;
+            for c in d {
+                if c == 0xff {
+                    code = !code;
+                } else if !code {
+                    out.push(c);
+                }
+            }
+            out
         };
         let name_ptr = assets.exe.ds_word(RANK_NAMES + 4 * rank as u16).unwrap_or(0);
-        let name = String::from_utf8_lossy(&ds_str(assets, name_ptr)).into_owned();
+        let name = ds_str(assets, name_ptr);
         let next = ds_long(assets, RANK_SCORES + 4 * rank as u16).max(0) as u32;
         let first = if rank == 6 { 3 } else { 0 };
-        let mut text = part(first) + &name + &part(first + 1);
+        let mut body = part(first);
+        body.extend(name);
+        body.extend(part(first + 1));
         if rank != 6 {
-            text += &with_commas(next);
+            body.extend(with_commas(next).bytes());
         }
-        text += &part(first + 2);
-        self.message = Some((text.split_whitespace().collect::<Vec<_>>().join(" "), 10 * 36));
+        body.extend(part(first + 2));
+        self.messages.push(super::Message::Text { title: Vec::new(), body });
     }
 
     /// A click on the board's signs (`2fcb:0573`).

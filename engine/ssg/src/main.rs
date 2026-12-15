@@ -175,6 +175,8 @@ async fn main() {
     let mut warehouse: Option<Warehouse> = None;
     // the exit dialog (4106:00b2), over the warehouse screens
     let mut exit_dialog: Option<dialog::Dialog> = None;
+    // a message box over the warehouse screens, with its sound and the frames it has been up
+    let mut notice: Option<(dialog::Dialog, sound::Group, u32)> = None;
     let exit_shot = std::env::var_os("SSG_EXIT").is_some();
     let suspend_at: Option<u32> = std::env::var("SSG_SUSPEND").ok().and_then(|v| v.parse().ok());
     if rooms_shot.is_some() {
@@ -395,6 +397,41 @@ async fn main() {
             if std::mem::take(&mut wh.exit_request) {
                 exit_dialog = dialog::Dialog::yes_no(&assets, dialog::EXIT);
             }
+            if notice.is_none() && exit_dialog.is_none() && !wh.messages.is_empty() {
+                let d = match wh.messages.remove(0) {
+                    warehouse::Message::Hint(id) => dialog::Dialog::hint(&assets, id),
+                    warehouse::Message::Text { title, body } => dialog::Dialog::notice(&assets, &title, &body),
+                };
+                if let Some(d) = d {
+                    // 1e3d:0025: the hint sound, priority 0x32
+                    let s = sound::Group::single(&assets, 0x1056);
+                    s.play(0, 0x32 + 0x3f, false);
+                    notice = Some((d, s, 0));
+                }
+            }
+            if let Some((d, _, shown)) = notice.as_mut() {
+                wh.draw(&mut assets, &scr);
+                d.draw(&scr, &wh.screen_palette(), assets.use_hd);
+                *shown += 1;
+                // captures close it after a second
+                let closed = if walk_script.is_some() { *shown >= 36 } else { d.closed() };
+                if let Some(prefix) = &walk_shot {
+                    frame += 1;
+                    if frame % 6 == 0 {
+                        present.finish();
+                        get_screen_data().export_png(&format!("{prefix}_{:04}.png", frame / 6));
+                    }
+                    if frame >= walk_frames(walk_script.as_deref().unwrap_or("")) {
+                        break;
+                    }
+                }
+                if closed {
+                    notice = None;
+                }
+                present.finish();
+                next_frame().await;
+                continue;
+            }
             if let Some(d) = exit_dialog.as_mut() {
                 wh.draw(&mut assets, &scr);
                 d.draw(&scr, &wh.screen_palette(), assets.use_hd);
@@ -481,11 +518,6 @@ async fn main() {
             present.finish();
             draw_rectangle(0.0, 0.0, screen_width(), 26.0, Color::new(0.0, 0.0, 0.0, 0.6));
             draw_text(&hud, 8.0, 19.0, 22.0, WHITE);
-            if let Some((msg, _)) = &wh.message {
-                let y = screen_height() - 40.0;
-                draw_rectangle(0.0, y - 26.0, screen_width(), 36.0, Color::new(0.0, 0.0, 0.0, 0.7));
-                draw_text(msg, 16.0, y, 28.0, YELLOW);
-            }
             if let Some(prefix) = &walk_shot {
                 frame += 1;
                 if frame % 6 == 0 {

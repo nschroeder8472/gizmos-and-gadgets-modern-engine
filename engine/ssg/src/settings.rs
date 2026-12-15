@@ -16,7 +16,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { picture: Mode::Sharp, softness: 0.0 }
+        Settings { picture: Mode::Sharp, softness: 0.3 }
     }
 }
 
