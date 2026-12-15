@@ -283,13 +283,18 @@ pictures and part icons, as do the races' palettes; the engine draws the bar wit
 fragments (0x1058 and the area's icon group) on these screens, where the original's one
 hardware palette shows it in the screen's colours.
 
-- The conveyor (`2dee:028f`, `0804`) holds the parts carried when the player arrived. Part
-  k stands with its middle at x 160 - 100k (+ 100 x the current index), its bottom at y
-  113, and only x 0x5d-0xe2 is drawn. The arrows at (0x71, 0x23) and (0xad, 0x23), 34 x 14,
+- The conveyor (`2dee:028f`, `0804`) holds the parts carried when the player arrived. The
+  k-th part on the lower belt stands with its middle at x 160 - 100k (+ 100 x the current
+  index), its bottom at y 113, and only x 0x5d-0xe2 is drawn. A part of a kind already
+  carried stands on the upper belt instead, its bottom at y 77 and its left edge with that
+  of the part of its kind carried before it: picking a part up (`1834:08d7`) sets its
+  +0x1c to the index of the last carried part of its kind (or -1), and that part's +0x1c
+  to the new part's index | 0x8000; parts whose +0x1c has 0x8000 set stand on the lower
+  belt, the others on the upper one. The arrows at (0x71, 0x23) and (0xad, 0x23), 34 x 14,
   or Left and Right, move it by one part, 4 pixels a frame; animations 0xc and 0xd turn
   with the direction (sequence 0 left, 1 right), 0xf and 0x11 run along. Their belt strips are
   drawn behind the parts, as the still belts of the background are.
-- Clicking the part in the middle picks it up (`0ee7`); it follows the mouse inside (0, 9)-
+- Clicking a part on either belt picks it up (`0ee7`); it follows the mouse inside (0, 9)-
   (319, 154) and its name covers the status bar's labels. Dropped on the platform (0x48,
   0x75, 0xb4 x 0x30) it goes on the vehicle (`1188`): flag 0x8000, its pieces drawn with
   the vehicle picture, the lowest order first (`19c0:00a6` with the comparator
@@ -364,8 +369,8 @@ The board (`2fcb:0325`, background 0x1076): "1st -" and "2nd -" with the names, 
 0x1089 or 0x108b. A win adds DS:I 0x1071[races won - 1] x 1000 points over 50 frames and
 shows the rank message (x01 0x1070; ranks DS:0x1f7c, scores DS:0x1f9c) in a message box
 (`3f56:0b1c`); a loss shows help 0x104f. The message's pieces switch the colour of the
-rank and the score with 0xff 3 c 0xff; the engine leaves these codes out and draws the
-whole text black. The signs (DS:0x22fe, `2fcb:0573`): rerun race, next level (after a win, below level
+rank and the score with 0xff 3 c 0xff: the text drawer (`2b89:007a`) reads code 3 as "colour
+c - 1", so the rank and the score are colour 9 and the rest colour 0. The signs (DS:0x22fe, `2fcb:0573`): rerun race, next level (after a win, below level
 5), workshop (after a loss, back to the tube station), Tech Center, exit (the exit
 dialog). The animations' last frames stay on the screen with the signs (the screen
 is not redrawn).

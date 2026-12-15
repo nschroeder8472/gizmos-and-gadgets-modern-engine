@@ -717,21 +717,9 @@ impl Warehouse {
             return;
         }
         let Some(subs) = assets.res.get(ResourceId(RANK_TEXT)).ok().and_then(|r| r.group().ok()) else { return };
-        // the pieces switch the colour for the rank and the score with 0xff 3 c 0xff,
-        // which the box here leaves out
-        let part = |i: usize| -> Vec<u8> {
-            let d: Vec<u8> = subs.get(i).map(|r| r.data.iter().copied().take_while(|&c| c != 0).collect()).unwrap_or_default();
-            let mut out = Vec::new();
-            let mut code = false;
-            for c in d {
-                if c == 0xff {
-                    code = !code;
-                } else if !code {
-                    out.push(c);
-                }
-            }
-            out
-        };
+        // the pieces switch the colour for the rank and the score with 0xff 3 c 0xff codes,
+        // which the box draws
+        let part = |i: usize| -> Vec<u8> { subs.get(i).map(|r| r.data.iter().copied().take_while(|&c| c != 0).collect()).unwrap_or_default() };
         let name_ptr = assets.exe.ds_word(RANK_NAMES + 4 * rank as u16).unwrap_or(0);
         let name = ds_str(assets, name_ptr);
         let next = ds_long(assets, RANK_SCORES + 4 * rank as u16).max(0) as u32;

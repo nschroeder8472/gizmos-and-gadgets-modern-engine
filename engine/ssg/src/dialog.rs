@@ -103,7 +103,8 @@ pub enum Answer {
 
 pub struct Dialog {
     title: Vec<u8>,
-    lines: Vec<Vec<u8>>,
+    /// Characters with their palette colour.
+    lines: Vec<Vec<(u8, u8)>>,
     footer: Vec<u8>,
     labels: Vec<Vec<u8>>,
     keys: Vec<u8>,
@@ -111,6 +112,44 @@ pub struct Dialog {
     layout: Layout,
     text: Text,
     fh: i32,
+}
+
+fn plain(line: &[(u8, u8)]) -> Vec<u8> {
+    line.iter().map(|&(c, _)| c).collect()
+}
+
+/// `text` with each character's colour: black until a `0xff 3 n 0xff` code switches it
+/// to n - 1. Other codes (font, underline, centring) are dropped.
+fn inked(text: &[u8]) -> Vec<(u8, u8)> {
+    let text = &text[..text.iter().position(|&c| c == 0).unwrap_or(text.len())];
+    let mut out = Vec::new();
+    let mut ink = BLACK;
+    for (i, part) in text.split(|&c| c == 0xff).enumerate() {
+        if i % 2 == 0 {
+            out.extend(part.iter().map(|&c| (c, ink)));
+        } else if let [3, n, ..] = part {
+            ink = n.wrapping_sub(1);
+        }
+    }
+    out
+}
+
+/// One paragraph broken into lines at most `width` pixels wide, as `Font::wrap` does.
+fn wrap(font: &tlc::Font, para: &[(u8, u8)], width: i16) -> Vec<Vec<(u8, u8)>> {
+    let mut lines = Vec::new();
+    let mut line: Vec<(u8, u8)> = Vec::new();
+    for word in para.split(|&(c, _)| c == b' ').filter(|w| !w.is_empty()) {
+        let ww = font.width(&plain(word));
+        if !line.is_empty() && font.width(&plain(&line)) + tlc::font::SPACE_ADVANCE + ww > width {
+            lines.push(std::mem::take(&mut line));
+        }
+        if let Some(&(_, ink)) = line.last() {
+            line.push((b' ', ink));
+        }
+        line.extend_from_slice(word);
+    }
+    lines.push(line);
+    lines
 }
 
 fn ds_str(assets: &Assets, off: u16) -> Vec<u8> {
@@ -127,8 +166,8 @@ impl Dialog {
         let text = Text::load(assets);
         let font = text.fonts.get(FONT)?.clone();
         let fh = font.line_height() as i32;
-        let lines = font.wrap(&body, WRAP);
-        let text_w = lines.iter().map(|l| font.width(l) as i32).max().unwrap_or(0);
+        let lines: Vec<Vec<(u8, u8)>> = font.wrap(&body, WRAP).into_iter().map(|l| l.into_iter().map(|c| (c, BLACK)).collect()).collect();
+        let text_w = lines.iter().map(|l| font.width(&plain(l)) as i32).max().unwrap_or(0);
         let footer = ds_str(assets, FOOTER);
         let labels: Vec<Vec<u8>> = (0..2u16)
             .map(|i| ds_str(assets, assets.exe.ds_word(LABELS + 4 * i).unwrap_or(0)))
@@ -146,16 +185,15 @@ impl Dialog {
     }
 
     /// A box without buttons: `title` (none when empty) over `body`, whose carriage
-    /// returns break lines, and "Press <Enter> to continue." under it.
+    /// returns break lines and whose `0xff 3 n 0xff` codes switch the colour to n - 1
+    /// (`2b89:007a`), and "Press <Enter> to continue." under it.
     pub fn notice(assets: &Assets, title: &[u8], body: &[u8]) -> Option<Self> {
         let text = Text::load(assets);
         let font = text.fonts.get(FONT)?.clone();
         let fh = font.line_height() as i32;
-        let lines: Vec<Vec<u8>> = body
-            .split(|&c| c == b'\r' || c == b'\n')
-            .flat_map(|p| if p.is_empty() { vec![Vec::new()] } else { font.wrap(p, WRAP) })
-            .collect();
-        let text_w = lines.iter().map(|l| font.width(l) as i32).max().unwrap_or(0);
+        let lines: Vec<Vec<(u8, u8)>> =
+            inked(body).split(|&(c, _)| c == b'\r' || c == b'\n').flat_map(|p| wrap(&font, p, WRAP)).collect();
+        let text_w = lines.iter().map(|l| font.width(&plain(l)) as i32).max().unwrap_or(0);
         let footer = ds_str(assets, CONTINUE);
         let layout = layout(
             fh,
@@ -249,7 +287,11 @@ impl Dialog {
         }
         let (tx, ty) = l.text;
         for (i, line) in self.lines.iter().enumerate() {
-            self.text.draw_line(scr, hd, FONT, tx as f32, (ty + i as i32 * self.fh) as f32, line, black, None);
+            let y = (ty + i as i32 * self.fh) as f32;
+            let mut x = tx as f32;
+            for run in line.chunk_by(|a, b| a.1 == b.1) {
+                x += self.text.draw_line(scr, hd, FONT, x, y, &plain(run), color(run[0].1), None);
+            }
         }
         if let Some((fx, fy)) = l.footer {
             fill(rx, fy - 2, rw, 1, black);

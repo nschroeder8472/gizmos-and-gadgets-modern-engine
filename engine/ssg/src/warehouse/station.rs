@@ -1,11 +1,16 @@
 //! The tube station screen (room 0, `2dee:1a90`): the parts carried stand on a conveyor
 //! shelf, and the player builds the vehicle on the platform below it.
 //!
-//! - The shelf (`2dee:028f`, `0804`) shows one part at a time: part k of the list stands
-//!   with its middle at x = 160 - 100k, its bottom at y = 113, drawn only between x 0x5d
-//!   and 0xe2. The arrows (and Left/Right) move the conveyor by 100 pixels, 4 a frame
-//!   (`0880`, `0986`), running the gear animations 0xc, 0xd, 0xf and 0x11.
-//! - Clicking the part on the shelf picks it up (`0ee7`); it follows the mouse inside
+//! - The shelf (`2dee:028f`, `0804`) shows one part at a time: the k-th part on the lower
+//!   belt stands with its middle at x = 160 - 100k, its bottom at y = 113, drawn only
+//!   between x 0x5d and 0xe2. A part of a kind already carried goes on the upper belt
+//!   instead, left-aligned above the part of its kind carried last, its bottom at y = 77
+//!   (picking it up, `1834:08d7` links the two through +0x1c: the newer one keeps the
+//!   older one's index, the older one gets the newer one's with 0x8000, and only parts
+//!   whose link has 0x8000 set, or none, stand on the lower belt). The arrows (and
+//!   Left/Right) move the conveyor by 100 pixels, 4 a frame (`0880`, `0986`), running
+//!   the gear animations 0xc, 0xd, 0xf and 0x11.
+//! - Clicking a part on the shelf picks it up (`0ee7`); it follows the mouse inside
 //!   (0, 9)-(319, 154). Dropped on the platform (0x48, 0x75, 0xb4 x 0x30) it goes on the
 //!   vehicle (`1188`): each of its pieces is drawn at its own place. Paint (kind 0xb)
 //!   recolours the body instead (`01a0`). Dropped on the recycler it is recycled
@@ -32,6 +37,7 @@ use crate::sound::{scene_play, scene_playing, scene_stop};
 const SHELF_LEFT: f32 = 0x5d as f32;
 const SHELF_RIGHT: f32 = 0xe2 as f32;
 const SHELF_BOTTOM: i32 = 0x71;
+const UPPER_BOTTOM: i32 = 0x4d;
 const SHELF_MIDDLE: i32 = 0xa0;
 const SHELF_STEP: i32 = 100;
 const SHELF: Rect = Rect { x: 0x5c as f32, y: 0x2d as f32, w: 0x88 as f32, h: 0x44 as f32 };
@@ -97,7 +103,9 @@ pub(super) struct Station {
     palette: Palette,
     /// Parts on the conveyor, in the order they were carried when the player arrived.
     shelf: Vec<u16>,
-    /// The part in the middle of the shelf.
+    /// Where each part of `shelf` stands.
+    places: Vec<Place>,
+    /// The slot of the lower belt in the middle of the shelf.
     index: usize,
     /// Conveyor offset in pixels (100 per part); moves 4 a frame towards 100 * index.
     scroll: i32,
@@ -116,6 +124,39 @@ pub(super) struct Station {
     keys: (bool, bool, bool),
     rng: Rng,
     leave: bool,
+}
+
+/// Where a part stands on the conveyor (`2dee:028f`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Place {
+    /// The k-th slot of the lower belt.
+    Lower(usize),
+    /// On the upper belt above the part at this index of the list.
+    Upper(usize),
+}
+
+/// The links `1834:08d7` makes as parts of `kinds` are picked up in order, and the places
+/// they give.
+fn shelf_places(kinds: &[u16]) -> Vec<Place> {
+    const LOWER: u16 = 0x8000;
+    let mut link = vec![u16::MAX; kinds.len()];
+    for i in 0..kinds.len() {
+        if let Some(j) = (0..i).rev().find(|&j| kinds[j] == kinds[i]) {
+            link[i] = j as u16;
+            link[j] = i as u16 | LOWER;
+        }
+    }
+    let mut slot = 0;
+    link.iter()
+        .map(|&l| {
+            if l & LOWER != 0 {
+                slot += 1;
+                Place::Lower(slot - 1)
+            } else {
+                Place::Upper(l as usize)
+            }
+        })
+        .collect()
 }
 
 fn actor(assets: &mut Assets, id: u16) -> Option<Actor> {
@@ -177,9 +218,11 @@ impl Warehouse {
             (a, false)
         });
         let complete = self.vehicle_complete();
+        let kinds: Vec<u16> = self.parts.iter().map(|&p| self.part_defs.get(p as usize).map_or(u16::MAX, |d| d.kind)).collect();
         self.station = Some(Station {
             palette,
             shelf: self.parts.clone(),
+            places: shelf_places(&kinds),
             index: 0,
             scroll: 0,
             drag: None,
@@ -306,7 +349,8 @@ impl Warehouse {
     fn station_scroll(&mut self, dir: i32) {
         let Some(st) = self.station.as_mut() else { return };
         let next = st.index as i32 + dir;
-        if next < 0 || next >= st.shelf.len() as i32 {
+        let lower = st.places.iter().filter(|p| matches!(p, Place::Lower(_))).count();
+        if next < 0 || next >= lower as i32 {
             return;
         }
         scene_play(SOUND_ARROW, false, 1);
@@ -333,8 +377,11 @@ impl Warehouse {
         let part = *st.shelf.get(slot)?;
         let def = self.part_defs.get(part as usize)?;
         let s = part_picture(assets, def.shelf_pic, &st.palette)?;
-        let x = SHELF_MIDDLE - s.logical.x as i32 / 2 - SHELF_STEP * slot as i32 + st.scroll;
-        Some(Rect::new(x as f32, (SHELF_BOTTOM - s.logical.y as i32) as f32, s.logical.x, s.logical.y))
+        let (x, bottom) = match *st.places.get(slot)? {
+            Place::Lower(k) => (SHELF_MIDDLE - s.logical.x as i32 / 2 - SHELF_STEP * k as i32 + st.scroll, SHELF_BOTTOM),
+            Place::Upper(below) => (self.shelf_rect(assets, below)?.x as i32, UPPER_BOTTOM),
+        };
+        Some(Rect::new(x as f32, (bottom - s.logical.y as i32) as f32, s.logical.x, s.logical.y))
     }
 
     /// Pieces on the vehicle, back to front: (part, piece rectangle).
@@ -379,7 +426,6 @@ impl Warehouse {
         if !pressed {
             return;
         }
-        let index = st.index;
         // a piece on the vehicle (region 4000 + part)
         let pal = st.palette.clone();
         if let Some(&(part, _, _)) = self.vehicle_pieces(assets, &pal).iter().rev().find(|(_, r, _)| r.contains(at)) {
@@ -388,9 +434,12 @@ impl Warehouse {
             scene_play(SOUND_TAKE_OFF, false, 1);
             return;
         }
-        if let Some(r) = self.shelf_rect(assets, index) {
-            let part = self.station.as_ref().map(|s| s.shelf[index]).unwrap_or(0);
-            if r.contains(at) && self.parts.contains(&part) && !self.on_vehicle(part) {
+        let slots = self.station.as_ref().map_or(0, |s| s.shelf.len());
+        for slot in 0..slots {
+            let part = self.station.as_ref().map_or(0, |s| s.shelf[slot]);
+            let Some(r) = self.shelf_rect(assets, slot) else { continue };
+            let seen = (SHELF_LEFT..SHELF_RIGHT).contains(&at.x);
+            if seen && r.contains(at) && self.parts.contains(&part) && !self.on_vehicle(part) {
                 self.station_pick(part, false, at);
                 scene_play(SOUND_PICK, false, 1);
                 return;
@@ -768,5 +817,20 @@ impl Warehouse {
         if let Some(s) = frames.first().and_then(|&f| assets.sprite(PicRef::sub(DONE, f as u16), &pal)) {
             scr.draw(&s, DONE_AT);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{shelf_places, Place};
+
+    #[test]
+    fn a_second_part_of_a_kind_goes_above_the_first() {
+        assert_eq!(shelf_places(&[1, 2, 1, 3]), vec![Place::Lower(0), Place::Lower(1), Place::Upper(0), Place::Lower(2)]);
+    }
+
+    #[test]
+    fn a_third_goes_above_the_second() {
+        assert_eq!(shelf_places(&[5, 5, 5]), vec![Place::Lower(0), Place::Lower(1), Place::Upper(1)]);
     }
 }
