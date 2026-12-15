@@ -317,6 +317,8 @@ const PART_KINDS: usize = 0x2d;
 const HINT_RECYCLED: u16 = 0x1049;
 /// "You've collected all the parts you need for your vehicle!..."
 const HINT_ALL_PARTS: u16 = 0x1050;
+/// "You already have 2 types of that part..."
+const HINT_TWO_OF_KIND: u16 = 0x1047;
 
 /// Package grid of a room kind (DOS `1622:0a76`): rows, first x, columns, first y, row
 /// height, sprite, package width, column width, height.
@@ -662,6 +664,14 @@ impl Warehouse {
         if let Some(StatusAction::Recycle(i)) = self.status.mouse(&items, at, pressed, released) {
             self.recycle(assets, i);
         }
+    }
+
+    /// Indices in the carried list of the parts of `part`'s kind (none for bananas).
+    fn carried_of_kind(&self, part: u16) -> Vec<usize> {
+        let Some(kind) = (part != BANANAS).then(|| self.part_defs.get(part as usize).map(|d| d.kind)).flatten() else {
+            return Vec::new();
+        };
+        (0..self.parts.len()).filter(|&i| self.part_defs.get(self.parts[i] as usize).is_some_and(|d| d.kind == kind)).collect()
     }
 
     /// Test hook (`SSG_GIVE_PARTS=n`): the player carries the first n parts.
@@ -1299,9 +1309,17 @@ impl Warehouse {
                 }
                 Event::PickUp => {
                     if let Some((x, f)) = self.picking.take() {
-                        let list = &mut self.packages[self.room];
-                        if let Some(i) = list.iter().position(|k| k.x == x && k.floor == f) {
-                            let k = list.remove(i);
+                        let list = &self.packages[self.room];
+                        let at = list.iter().position(|k| k.x == x && k.floor == f);
+                        // 18f5:0002: a part of a kind carried twice stays where it is; the
+                        // two carried blink in the bar (1a04:0690)
+                        let same = at.map(|i| self.carried_of_kind(list[i].part)).unwrap_or_default();
+                        if same.len() >= 2 {
+                            let items = self.status_items();
+                            self.status.flash(&items, same);
+                            self.hint(assets, HINT_TWO_OF_KIND);
+                        } else if let Some(i) = at {
+                            let k = self.packages[self.room].remove(i);
                             if k.part == BANANAS {
                                 // 12e0:0aea
                                 self.bananas_left += BANANAS_PER_PACKAGE;
@@ -1496,9 +1514,12 @@ impl Warehouse {
         if self.parts.is_empty() || c >= self.chimps.len() {
             return;
         }
-        let i = self.rng.next() as usize % self.parts.len();
+        // 18f5:0180 / 2bd4:0101: from a random entry on, the first part not on the vehicle;
+        // parts on the vehicle are safe, and with only those nothing is taken
+        let n = self.parts.len();
+        let start = self.rng.next() as usize % n;
+        let Some(i) = (0..n).map(|k| (start + k) % n).find(|&i| !self.on_vehicle(self.parts[i])) else { return };
         let part = self.parts[i];
-        self.off_vehicle(part);
         self.parts.remove(i);
         if let Some(old) = self.chimps[c].held.replace(part) {
             self.place_elsewhere(old);

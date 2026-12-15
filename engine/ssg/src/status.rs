@@ -36,6 +36,8 @@ const SOUND_SCROLL: usize = 6;
 pub const TOP: f32 = 165.0;
 /// How long a picked-up part's name stays: 5 seconds of game frames (4 ticks of 1/146 s).
 const NAME_FRAMES: u32 = 5 * crate::anim::TICKS_PER_SECOND / crate::anim::TICKS_PER_FRAME;
+/// Frames between blinks less one (DS:0x41f6).
+const BLINK_FRAMES: u32 = 3;
 const FILL: u8 = 0x16;
 const LINE: u8 = 0x17;
 
@@ -92,6 +94,11 @@ pub struct StatusBar {
     name_frames: u32,
     /// The list entry being dragged.
     pub dragging: Option<usize>,
+    /// Entries blinking (`1a04:0690`), the toggles done (odd: hidden) and the frames to
+    /// the next one.
+    blink: Vec<usize>,
+    blink_toggles: u32,
+    blink_wait: u32,
 }
 
 impl StatusBar {
@@ -105,6 +112,9 @@ impl StatusBar {
             name: None,
             name_frames: 0,
             dragging: None,
+            blink: Vec::new(),
+            blink_toggles: 0,
+            blink_wait: 0,
         }
     }
 
@@ -132,8 +142,32 @@ impl StatusBar {
         self.name_frames = 0;
     }
 
-    /// One game frame: a picked-up part's name runs out.
+    /// `1a04:0690`: entries `which` blink three times, the list first scrolled to show the
+    /// first of them if it is not shown. The bar's frame code (`1a04:0b69` flag 0x40)
+    /// hides and shows them in turn every fourth frame, six times.
+    pub fn flash(&mut self, items: &[Item], which: Vec<usize>) {
+        let Some(&first) = which.first() else { return };
+        if !self.visible.get(first).copied().unwrap_or(false) {
+            self.visible = layout(&Self::widths(items), first, Dir::Both);
+        }
+        self.blink = which;
+        self.blink_toggles = 0;
+        self.blink_wait = BLINK_FRAMES;
+    }
+
+    /// One game frame: a picked-up part's name runs out, blinking entries blink.
     pub fn tick(&mut self) {
+        if !self.blink.is_empty() {
+            if self.blink_wait == 0 {
+                self.blink_wait = BLINK_FRAMES;
+                self.blink_toggles += 1;
+                if self.blink_toggles == 6 {
+                    self.blink.clear();
+                }
+            } else {
+                self.blink_wait -= 1;
+            }
+        }
         if self.name_frames > 0 {
             self.name_frames -= 1;
             if self.name_frames == 0 {
@@ -187,6 +221,7 @@ impl StatusBar {
     /// A part left the list (a chimp took it, or it was recycled; `1a04:0823`, `0a82`).
     pub fn removed(&mut self, items: &[Item], at: usize) {
         self.dragging = None;
+        self.blink.clear();
         self.redraw();
         if items.is_empty() {
             self.visible.clear();
@@ -199,6 +234,7 @@ impl StatusBar {
     /// The list on a new level or after a load.
     pub fn reset(&mut self, items: &[Item]) {
         self.dragging = None;
+        self.blink.clear();
         self.clear();
         self.visible = if items.is_empty() { Vec::new() } else { layout(&Self::widths(items), 0, Dir::Next) };
     }
@@ -297,7 +333,7 @@ impl StatusBar {
         }
         for (i, x) in self.positions(items).into_iter().enumerate() {
             let Some(x) = x else { continue };
-            if self.dragging == Some(i) {
+            if self.dragging == Some(i) || (self.blink_toggles % 2 == 1 && self.blink.contains(&i)) {
                 continue;
             }
             if let Some(s) = self.icon(assets, items[i].icon, pal) {

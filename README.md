@@ -263,13 +263,18 @@ a static object of kind > 3, or an animated object. Large rooms use 3 rows x 7 c
 y 26 + 26r, sprite 0x343, 10x7). The sprite + 1 is the recycled look, and the package sits
 at the middle of its column. `1622:0df0` puts a package down at a given x and floor.
 
-Down next to a package picks it up (player states 46/47; the PICK_UP command takes it). A
+Down next to a package picks it up (player states 46/47; the PICK_UP command takes it,
+`18f5:0002`). At most two parts of a kind are carried: with two already, the package stays
+where it is, the two carried blink three times in the status bar (`1a04:0690`, every fourth
+frame, the list scrolled to the first of them) and hint 0x1047 says to recycle one. A
 banana package gives 5 bananas; the player starts with 10, and throwing needs one. When
 all are used up, the original banana packages are placed again in random rooms. A walking
 chimp crossing a package picks it up (states 28/29). Bananas are moved to another room; a
 part is carried, one at most. A chimp that knocks the player over takes one of the
-player's parts at random. A chimp eating a banana drops its part (DROP_PART in states
-30/31). A part a chimp takes comes off the vehicle first. The puzzle rewards are not done yet.
+player's parts: from a random entry of the list on, the first that is not on the vehicle
+(`18f5:0180`, `2bd4:0101`); parts on the vehicle are safe, and with only those it takes
+nothing. A chimp eating a banana drops its part (DROP_PART in states
+30/31). The puzzle rewards are not done yet.
 
 ### Tube station
 

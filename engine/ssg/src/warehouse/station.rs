@@ -253,7 +253,7 @@ impl Warehouse {
         self.parts_on_vehicle == self.kinds_needed
     }
 
-    fn on_vehicle(&self, part: u16) -> bool {
+    pub(super) fn on_vehicle(&self, part: u16) -> bool {
         self.part_flags.get(part as usize).is_some_and(|f| f & 0x8000 != 0)
     }
 
