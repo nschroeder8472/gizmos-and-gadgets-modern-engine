@@ -269,12 +269,18 @@ where it is, the two carried blink three times in the status bar (`1a04:0690`, e
 frame, the list scrolled to the first of them) and hint 0x1047 says to recycle one. A
 banana package gives 5 bananas; the player starts with 10, and throwing needs one. When
 all are used up, the original banana packages are placed again in random rooms. A walking
-chimp crossing a package picks it up (states 28/29). Bananas are moved to another room; a
-part is carried, one at most. A chimp that knocks the player over takes one of the
+chimp crossing a package picks it up (states 28/29, `2a80:0000`) if it carries nothing.
+Bananas are moved to another room; a part is carried. The chimps share one list of the
+parts they carry (DS:0x5aec, each part marked with its chimp), and like the player hold at
+most two of a kind between them. A chimp that knocks the player over takes one of the
 player's parts: from a random entry of the list on, the first that is not on the vehicle
 (`18f5:0180`, `2bd4:0101`); parts on the vehicle are safe, and with only those it takes
-nothing. A chimp eating a banana drops its part (DROP_PART in states
-30/31). The puzzle rewards are not done yet.
+nothing. A chimp can take parts this way however many it carries; if the chimps already
+hold two of that kind, the first of them they got goes to another room. A chimp eating a
+banana puts down the first part it got where it is (DROP_PART in states 30/31,
+`2a80:00a1`), one per banana. A chimp coming on a third part of a kind on the floor does
+not take it (`1834:08d7` refuses it): the original takes the package away all the same,
+so the part is lost; the engine leaves it on the floor. The puzzle rewards are not done yet.
 
 ### Tube station
 

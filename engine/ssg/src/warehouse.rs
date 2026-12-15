@@ -173,6 +173,9 @@ pub struct Warehouse {
     chimp_views: Vec<View>,
     banana_views: Vec<View>,
     chimps: Vec<Chimp>,
+    /// Parts the chimps carry, with the chimp (index in `chimps`) carrying each: one list
+    /// for all chimps, in the order they got them (DS:0x5aec, `2a80:0635`).
+    chimp_parts: Vec<(u16, usize)>,
     bananas: Vec<Banana>,
     /// Game frames left in which chimps cannot knock the player over.
     safe_frames: u32,
@@ -380,6 +383,7 @@ impl Warehouse {
             chimp_views,
             banana_views,
             chimps: Vec::new(),
+            chimp_parts: Vec::new(),
             bananas: Vec::new(),
             music: None,
             safe_frames: 0,
@@ -916,6 +920,7 @@ impl Warehouse {
     /// then sends it left or right.
     fn place_chimps(&mut self, assets: &mut Assets) {
         self.chimps.clear();
+        self.chimp_parts.clear();
         let rooms = assets.exe.chimp_rooms(self.level).unwrap_or_default();
         for room in rooms {
             let room = room as usize;
@@ -927,7 +932,7 @@ impl Warehouse {
             let mut e = Player::new(view.script.clone(), x, Self::chimp_y(self.level, kind, floor), chimp::FORWARD);
             e.floor = floor;
             e.y_set = false;
-            self.chimps.push(Chimp { e, room, pending: None, held: None, target: None, door_timer: -1, wall: 0, found: None, using: None, last_vent: None });
+            self.chimps.push(Chimp { e, room, pending: None, target: None, door_timer: -1, wall: 0, found: None, using: None, last_vent: None });
         }
     }
 
@@ -1507,7 +1512,9 @@ impl Warehouse {
     }
 
     /// `18f5:0180`: the player's hit script reached HIT_BY_CHIMP: safe for 0x96 frames,
-    /// and the chimp takes one of the player's parts at random (dropping its own elsewhere).
+    /// and the chimp takes one of the player's parts at random. A chimp carries any number
+    /// of parts, but the chimps together at most two of a kind: with two, the first of
+    /// that kind they got goes to another room.
     fn hit_by_chimp(&mut self) {
         self.safe_frames = SAFE_AFTER_HIT;
         let Some(c) = self.hit_by.take() else { return };
@@ -1521,8 +1528,19 @@ impl Warehouse {
         let Some(i) = (0..n).map(|k| (start + k) % n).find(|&i| !self.on_vehicle(self.parts[i])) else { return };
         let part = self.parts[i];
         self.parts.remove(i);
-        if let Some(old) = self.chimps[c].held.replace(part) {
+        let kind = self.part_defs.get(part as usize).map(|d| d.kind);
+        let same: Vec<usize> = (0..self.chimp_parts.len())
+            .filter(|&j| self.part_defs.get(self.chimp_parts[j].0 as usize).map(|d| d.kind) == kind)
+            .collect();
+        if same.len() >= 2 {
+            // 153f:0276 (the first of the kind), 1834:0990, 1622:0f4e
+            let (old, _) = self.chimp_parts.remove(same[0]);
             self.place_elsewhere(old);
+        }
+        // 1834:08d7
+        self.chimp_parts.push((part, c));
+        if std::env::var_os("SSG_TRACE_STATES").is_some() {
+            eprintln!("chimp {c} took part {part}; chimps carry {:?}", self.chimp_parts);
         }
         let items = self.status_items();
         self.status.removed(&items, i);
@@ -1541,6 +1559,7 @@ impl Warehouse {
         let trace = std::env::var_os("SSG_TRACE_CHIMPS").is_some();
         for (ci, c) in chimps.iter_mut().enumerate() {
             let before = c.e.state;
+            let carrying = self.chimp_parts.iter().any(|&(_, o)| o == ci);
             let r = c.room;
             let Some(room) = area.rooms.get(r) else { continue };
             let kind = ViewKind::of(room);
@@ -1559,7 +1578,7 @@ impl Warehouse {
             if let Some((_, _, left)) = c.last_vent.as_mut() {
                 *left = left.saturating_sub(1);
             }
-            if let Some(next) = chimp_think(c, &tables, room, packages, touch.flags, &mut self.rng) {
+            if let Some(next) = chimp_think(c, carrying, &tables, room, packages, touch.flags, &mut self.rng) {
                 let usable = script.states.get(next).is_some_and(|s| !matches!(s.ops.as_slice(), [tlc::eseq::EOp::Cmd { cmd: tlc::eseq::cmd::END, .. }]));
                 // the engine's own rule: not the same vent again straight away
                 let vent = match touch.object {
@@ -1611,15 +1630,23 @@ impl Warehouse {
                 }
                 if event == Event::PickUp {
                     if let Some((x, f)) = c.target.take() {
-                        if let Some(i) = self.packages[r].iter().position(|k| k.x == x && k.floor == f) {
+                        // 2a80:0000: a chimp carrying nothing takes the package; 1834:08d7
+                        // takes no third part of a kind, though the original takes the
+                        // package away all the same and the part is lost: here it stays
+                        let part = self.packages[r].iter().find(|k| k.x == x && k.floor == f).map(|k| k.part);
+                        let kind = part.and_then(|p| self.part_defs.get(p as usize)).map(|d| d.kind);
+                        let full = part != Some(BANANAS)
+                            && self.chimp_parts.iter().filter(|&&(p, _)| self.part_defs.get(p as usize).map(|d| d.kind) == kind).count() >= 2;
+                        let carrying = self.chimp_parts.iter().any(|&(_, o)| o == ci);
+                        if let Some(i) = self.packages[r].iter().position(|k| k.x == x && k.floor == f).filter(|_| !full && !carrying) {
                             let k = self.packages[r].remove(i);
                             if std::env::var_os("SSG_TRACE_STATES").is_some() {
                                 eprintln!("chimp picked up package {} at x {} floor {}", k.part, k.x, k.floor);
                             }
                             if k.part == BANANAS {
                                 self.place_elsewhere(BANANAS);
-                            } else if let Some(old) = c.held.replace(k.part) {
-                                self.place_elsewhere(old);
+                            } else {
+                                self.chimp_parts.push((k.part, ci));
                             }
                         }
                     }
@@ -1630,7 +1657,9 @@ impl Warehouse {
                     }
                 }
                 if event == Event::DropPart {
-                    if let Some(part) = c.held.take() {
+                    // 2a80:00a1: the first part this chimp got, put down where it is
+                    if let Some(j) = self.chimp_parts.iter().position(|&(_, o)| o == ci) {
+                        let (part, _) = self.chimp_parts.remove(j);
                         self.drop_package(r, c.e.center_x(), c.e.floor, part);
                     }
                 }
@@ -1740,8 +1769,6 @@ const SAFE_AFTER_HIT: u32 = 0x96;
 struct Chimp {
     e: Player,
     room: usize,
-    /// Part the chimp carries (dropped when it eats a banana).
-    held: Option<u16>,
     /// Package it is picking up.
     target: Option<(i32, i32)>,
     pending: Option<Pending>,
@@ -1774,7 +1801,7 @@ fn overlap(a: &Player, b: &Player, inset: i32) -> bool {
 /// `2a80:0112`: a chimp's next state. Its state's random choices first (the first that
 /// fires wins, else the default), then the flag table of the state chosen; walking into a
 /// wall turns round.
-fn chimp_think(c: &mut Chimp, t: &crate::player_table::ChimpTables, room: &Room, packages: &[Package], flags: u16, rng: &mut Rng) -> Option<usize> {
+fn chimp_think(c: &mut Chimp, carrying: bool, t: &crate::player_table::ChimpTables, room: &Room, packages: &[Package], flags: u16, rng: &mut Rng) -> Option<usize> {
     if c.door_timer >= 0 {
         c.door_timer -= 1;
     }
@@ -1806,7 +1833,7 @@ fn chimp_think(c: &mut Chimp, t: &crate::player_table::ChimpTables, room: &Room,
         }
     }
     // a chimp carrying something walks on
-    if c.held.is_some() {
+    if carrying {
         if next == chimp::PICK_UP_L as i16 {
             next = chimp::WALK_L as i16;
         } else if next == chimp::PICK_UP_R as i16 {

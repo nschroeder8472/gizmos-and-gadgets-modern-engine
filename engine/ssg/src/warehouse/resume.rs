@@ -53,8 +53,8 @@ impl Warehouse {
                 e.0 = 0;
             }
         }
-        for (c, chimp) in self.chimps.iter().enumerate().take(ENTITIES - FIRST_CHIMP) {
-            if let Some(e) = chimp.held.and_then(|p| s.parts.get_mut(p as usize)) {
+        for &(p, c) in &self.chimp_parts {
+            if let Some(e) = s.parts.get_mut(p as usize).filter(|_| c < ENTITIES - FIRST_CHIMP) {
                 e.0 = (FIRST_CHIMP + c) as i16;
             }
         }
@@ -128,16 +128,14 @@ impl Warehouse {
 
         // 153f:03c9: the parts, carried in definition order
         self.parts.clear();
-        for c in self.chimps.iter_mut() {
-            c.held = None;
-        }
+        self.chimp_parts.clear();
         for (i, &(holder, flags)) in s.parts.iter().enumerate().take(self.part_flags.len()) {
             self.part_flags[i] = flags;
             match holder {
                 0 => self.parts.push(i as u16),
                 h if h >= FIRST_CHIMP as i16 => {
-                    if let Some(c) = self.chimps.get_mut(h as usize - FIRST_CHIMP) {
-                        c.held = Some(i as u16);
+                    if h as usize - FIRST_CHIMP < self.chimps.len() {
+                        self.chimp_parts.push((i as u16, h as usize - FIRST_CHIMP));
                     }
                 }
                 _ => {}
@@ -299,9 +297,10 @@ impl Warehouse {
             );
         }
         for (i, c) in self.chimps.iter().enumerate() {
+            let carries: Vec<u16> = self.chimp_parts.iter().filter(|&&(_, o)| o == i).map(|&(p, _)| p).collect();
             eprintln!(
                 "{when} chimp {i}: room {} state {} step {} x {} y {} floor {} timer {} carries {:?}",
-                c.room, c.e.state, c.e.step_index(), c.e.x, c.e.y, c.e.floor, c.door_timer, c.held
+                c.room, c.e.state, c.e.step_index(), c.e.x, c.e.y, c.e.floor, c.door_timer, carries
             );
         }
     }
