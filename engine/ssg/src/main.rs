@@ -21,6 +21,7 @@
 //! SSG_SHOT_WALK=<prefix> plays the key script SSG_WALK (e.g. "R60 r40 J20 L60": R/L walk,
 //! r/l run, J jump, X/x running jump right/left, U up, D down, T throw, W wait, Mx,y a click for one frame; numbers are game frames) in room SSG_WALK_ROOM
 //! ("area,room", 0-based; areas are building * 5 + level), optionally standing at SSG_WALK_AT ("floor,x"), carrying the first SSG_GIVE_PARTS parts (SSG_RACE=best or worst: straight into the race with a built vehicle; station-best or station-worst: the tube station with it), saving every 6th frame;
+//! SSG_WINS=<n> (with SSG_SHOT_WALK) sets the races won before, so SSG_WINS=14 with a race won leads to the ending;
 //! SSG_CHIMP_AT ("floor,x") moves the level's first chimp there, walking left;
 //! SSG_TRACE_STATES=1 prints every player state change;
 //! SSG_TRACE_CHIMPS=1 prints every chimp state change with the chimp's number and room;
@@ -217,6 +218,9 @@ async fn main() {
         wh.start_music(&assets);
         if let Some(n) = std::env::var("SSG_GIVE_PARTS").ok().and_then(|v| v.parse().ok()) {
             wh.give_parts(n);
+        }
+        if let Some(n) = std::env::var("SSG_WINS").ok().and_then(|v| v.parse().ok()) {
+            wh.races_won = n;
         }
         if let Ok(v) = std::env::var("SSG_RACE") {
             wh.player_name = "Ada".into();
@@ -418,6 +422,11 @@ async fn main() {
             }
             if std::mem::take(&mut wh.save_request) {
                 save_progress(wh, &book);
+            }
+            if wh.game_over {
+                // 2fcb:0640: saved, then the state table runs out and the program ends
+                save_progress(wh, &book);
+                break;
             }
             if std::mem::take(&mut wh.exit_request) {
                 exit_dialog = dialog::Dialog::yes_no(&assets, dialog::EXIT);

@@ -27,6 +27,7 @@ use crate::screen::Screen;
 use crate::sound::WarehouseMusic;
 
 mod air;
+mod ending;
 mod race;
 mod resume;
 mod tech;
@@ -226,6 +227,8 @@ pub struct Warehouse {
     pub best: [i8; 3],
     /// DS:0x5c0e: races won in the game.
     pub races_won: u16,
+    /// The ending has been watched: the game is saved and the program ends.
+    pub game_over: bool,
     /// DS:0x4562: the player's name, shown on the race board.
     pub player_name: String,
     /// Banana packages put down at the start, put down again when all are used up.
@@ -411,6 +414,7 @@ impl Warehouse {
             chosen: false,
             morty_parts: Vec::new(),
             races_won: 0,
+            game_over: false,
             best: { let mut b = [-1i8; 3]; b[(level / 5).min(2)] = (level % 5) as i8 - 1; b },
             player_name: String::new(),
             banana_packages: 0,
@@ -1443,6 +1447,9 @@ impl Warehouse {
         let mut pal = pal;
         assets.apply_group_palette(&mut pal, ResourceId(crate::status::PICTURES));
         assets.apply_group_palette(&mut pal, ResourceId(self.status.icon_group));
+        if self.in_ending() {
+            return;
+        }
         let items = self.status_items();
         self.status.draw(assets, scr, &pal, &items, scr.mouse());
     }

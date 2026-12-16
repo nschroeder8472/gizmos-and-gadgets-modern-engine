@@ -348,6 +348,8 @@ enum Stage {
     Board(Board),
     /// The signs wait for a click (`2fcb:0573`).
     Signs,
+    /// After the fifteenth race won: the ending instead of the signs (main state 15).
+    Ending(Box<super::ending::Ending>),
 }
 
 pub(super) struct Race {
@@ -371,6 +373,8 @@ pub(super) struct Race {
     next_level: bool,
     workshop: bool,
     all_won: bool,
+    /// DS:0x16be reached 15 with this race: the board leads to the ending (`3f56:092d`).
+    ends_game: bool,
     board_palette: Option<Palette>,
     /// The board's animations as they ended, still shown with the signs (their last
     /// frames stay on the screen in the original).
@@ -465,6 +469,7 @@ impl Warehouse {
                 next_level: false,
                 workshop: false,
                 all_won: false,
+                ends_game: false,
                 board_palette: None,
                 board_still: Vec::new(),
                 text: crate::text::Text::load(assets),
@@ -507,6 +512,7 @@ impl Warehouse {
             next_level: false,
             workshop: false,
             all_won: false,
+            ends_game: false,
             board_palette: None,
             board_still: Vec::new(),
             text: crate::text::Text::load(assets),
@@ -637,8 +643,26 @@ impl Warehouse {
                     self.board_over(assets);
                 }
             }
+            Stage::Signs if race.ends_game => {
+                let pal = race.board_palette.clone().unwrap_or_else(|| race.palette.clone());
+                race.music.stop();
+                race.stage = Stage::Ending(Box::new(super::ending::Ending::new(assets, pal)));
+            }
             Stage::Signs => {}
+            Stage::Ending(e) => {
+                e.tick(assets, TICKS_PER_FRAME);
+                // 198d:02a5: a key or a click after the last frame; then the game is saved
+                // and the program ends
+                if e.finished() && (get_last_key_pressed().is_some() || is_mouse_button_pressed(MouseButton::Left)) {
+                    self.game_over = true;
+                }
+            }
         }
+    }
+
+    /// The ending's frames are on the screen (no status bar under them).
+    pub(super) fn in_ending(&self) -> bool {
+        self.race.as_ref().is_some_and(|r| matches!(&r.stage, Stage::Ending(e) if e.started()))
     }
 
     /// `3dd6:01ca`'s end and `12e0:0564`: who won, the board.
@@ -655,6 +679,9 @@ impl Warehouse {
         race.next_level = race.won && self.best[building] < 4 && self.races_won < RACES;
         race.workshop = !race.won;
         race.all_won = race.won && self.races_won >= RACES;
+        // 2fcb:0325 returns 0xf instead of the signs' 0xd when DS:0x16be is 15 after the
+        // race (a rerun goes through 2fcb:0315, which does not look)
+        race.ends_game = !race.rerun && self.races_won == RACES;
         let mut pal = race.palette.clone();
         apply_fragment(assets, &mut pal, BOARD + 1);
         assets.apply_group_palette(&mut pal, ResourceId(BOARD_COVERS));
@@ -788,6 +815,12 @@ impl Warehouse {
     }
 
     pub(super) fn draw_race(&mut self, assets: &mut Assets, scr: &Screen) {
+        if let Some(Stage::Ending(e)) = self.race.as_mut().map(|r| &mut r.stage) {
+            if e.started() {
+                e.draw(scr);
+                return;
+            }
+        }
         let Some(race) = self.race.as_ref() else { return };
         if race.board_palette.is_some() {
             self.draw_board(assets, scr);

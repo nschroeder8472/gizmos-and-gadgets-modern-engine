@@ -97,7 +97,7 @@ packs, being made from the game's pictures, are not shipped either.
 | Entity scripts (`S` 1033/1034 player, 103d/103e and 1041/1042 chimps, 1035/1036 banana) | Done: frame sizes plus per-state frame and command lists, format from ArcaneNibble's Win32 `eseq.py`. Frame steps move the entity by `dx` and draw it `dy` below its position |
 | Structured `D`, `L M` group sub-records | Not yet decoded |
 | AI upscale | SeedVR2 7B fp8 through ComfyUI is the chosen model. It turns dithered gradients into smooth tones, keeps text legible and takes about 1 s per screen on the RTX 5090. Images under 16 px fall back to 4x_NMKD-Siax. GAN models (Siax, Remacri, Real-ESRGAN) amplify dithering into texture |
-| Engine | Milestone 2: plays the opening sequence from the original animation scripts with original timing and palette fades, then a scene viewer. Loads the original data files, draws the picture as sharp pixels, smoothed by a pixel-art filter, with the HD pack, or as the original pixels (H cycles; SSG_SCALE=sharp, smooth, hd or original), maps the mouse to 320x200 coordinates. Build with `cd engine && cargo run --release -- [game_dir] [hd_dir]`. Milestone 3: full intro with story text, and the sign-in screen (player list, typing, buttons, `players.dat` in the original format, saved per user). Milestone 4 (in progress): warehouse rooms render from the area maps; the player walks, runs, turns, jumps and crouches, stops at walls, goes through side doors, falls through holes and floor gaps, rides vents and trampolines, takes the green pipe to the tube station and back, walks into puzzle doors and throws bananas; chimps ride around, use doors and holes, knock the player over and stop to eat bananas. All eight puzzle types play, with their sound effects (see Puzzles). Music and sounds play on the intro, sign-in, warehouse and tube station screens. The status bar shows the parts carried (scrolling, recycling by dragging a part to the can), the parts needed, bananas and score, with its sounds. The tube station builds the vehicle (conveyor, platform, paint, recycler, light, terminal). The ground and aircraft races run against Morty, with the board and its signs. The Technology Center shows the vehicles won and picks the building. Esc opens the exit dialog. Progress is saved to the player's record in `players.dat` (score, buildings, races, puzzles, and a level left by quitting, resumed when its building is chosen again). Paddles fling the player up a floor |
+| Engine | Milestone 2: plays the opening sequence from the original animation scripts with original timing and palette fades, then a scene viewer. Loads the original data files, draws the picture as sharp pixels, smoothed by a pixel-art filter, with the HD pack, or as the original pixels (H cycles; SSG_SCALE=sharp, smooth, hd or original), maps the mouse to 320x200 coordinates. Build with `cd engine && cargo run --release -- [game_dir] [hd_dir]`. Milestone 3: full intro with story text, and the sign-in screen (player list, typing, buttons, `players.dat` in the original format, saved per user). Milestone 4 (in progress): warehouse rooms render from the area maps; the player walks, runs, turns, jumps and crouches, stops at walls, goes through side doors, falls through holes and floor gaps, rides vents and trampolines, takes the green pipe to the tube station and back, walks into puzzle doors and throws bananas; chimps ride around, use doors and holes, knock the player over and stop to eat bananas. All eight puzzle types play, with their sound effects (see Puzzles). Music and sounds play on the intro, sign-in, warehouse and tube station screens. The status bar shows the parts carried (scrolling, recycling by dragging a part to the can), the parts needed, bananas and score, with its sounds. The tube station builds the vehicle (conveyor, platform, paint, recycler, light, terminal). The ground and aircraft races run against Morty, with the board and its signs. The Technology Center shows the vehicles won and picks the building. The fifteenth race won leads to the ending movie. Esc opens the exit dialog. Progress is saved to the player's record in `players.dat` (score, buildings, races, puzzles, and a level left by quitting, resumed when its building is chosen again). Paddles fling the player up a floor |
 
 ## Format notes (Gizmos & Gadgets, DOS)
 
@@ -458,6 +458,34 @@ The aircraft races (building 2, `3e77:0a23`, loop `3e77:05e3`; their DS:0x399a e
   and otherwise sinks towards 1.5 as fast as its parts make it.
 - The first over the line wins; then the board as for the ground races.
 
+### Ending
+
+The race that makes fifteen won (DS:0x16be, counted only for a race that is not a rerun)
+ends the game. Its board (`3f56:092d`) shows the rank message as usual, then returns
+state 15 instead of the signs' 13. The main state table is 1 intro, 2 sign-in, 3
+Technology Center, 4-5 (`12e0:0820`, `096a`), 6 warehouse, 7 room loop, 8 (`12e0:09aa`),
+9 puzzle, 10-11 race, 12 board, 13 signs, 14 the board after a rerun, 15 the ending, 16
+(`12e0:012f`), 17 (`12e0:0141`), and nothing after it.
+
+State 15 (`2fcb:0640`, `engine/ssg/src/warehouse/ending.rs`) plays the movie 0x3000-0x30c9
+over the board, with the board's palette: Super Solver tells Morty to take his Cyber Chimps
+out of Shady Glen, and Morty flies off in his blimp with the trophy.
+
+- Frames: D records (RunSkipDump, as `pipeline/formats/anim_delta.py`), the first a whole
+  320x200 screen. Each comes 0x12 ticks after the last (`152c:0009`).
+- Cues (DS:0x236c, four words: type, frame, a, b), checked after a frame is drawn, one per
+  frame: 0 waits a more ticks (`152c:0072`; 1460, ten seconds, at frames 15, 17, 19 and
+  116, the speech bubbles), 1 plays sound a of x01 0x108d at priority b + 0x3f, 2 stops
+  it, 5 plays it looped, 6 ends the table.
+- Music x01 0x30ca loops, first with mute list 1. Every 0x250 driver ticks `12e0:00ea`
+  counts on from 1: at 2-4 it selects that mute list, at 5 unmutes every channel, and
+  after 7 starts over.
+- After the last frame the game waits for a key or a click (`198d:02a5`), stops the music,
+  clears the building's level in progress, saves, and goes to state 17. State 17 returns
+  0, state 18 is the end of the table, and the program ends (`12e0:0b38`).
+
+`SSG_WINS=14` with `SSG_RACE=best` in a building's last level shows it.
+
 ### Technology Center
 
 Main state 3 (`12e0:0148`), shown after signing in and from the race board's sign: the map
@@ -563,9 +591,9 @@ Findings so far:
   depending on the sound device, so each sound or music record (`x01` groups of `C`/`S` or
   `M` sub-records) is a pair: id and id + 1.
 - `1473:07d9(first, end, delay, cue table)` plays delta frames first..end-1 as a movie. The
-  only movie is 0x3000-0x30c9, the scene where Morty wins a race and leaves in his blimp
-  (overlay entry `2fcb:0640`: music pair 0x30ca, sound pair 0x108d, delay 0x12, cues at
-  DS:0x236c). It then clears the building's word at DS:0x459c.
+  only movie is 0x3000-0x30c9, the ending, where Morty leaves in his blimp (main state 15,
+  `2fcb:0640`: music pair 0x30ca, sound pair 0x108d, delay 0x12, cues at DS:0x236c; see
+  Ending). It then clears the building's word at DS:0x459c.
 - `3797:100e(a, b, mode)` loads `a + n % 3` and `b + n % 3` (n = DS:0xb124). Its callers pass
   four pairs: D 0x114b/0x114e/0x1151/0x1154 are step scripts (`0x7ffd, x, y, frame, 0`) and
   x01 0x1157-0x1162 their frames, four ramp animations (oil can, sliding disc, sand, paint
@@ -918,7 +946,7 @@ period read from +2.
 - The global group 0x105b (`1cdd:0004`) holds the status bar's sounds (see Status bar).
 - Not used by the engine yet: the sound-off switch `1cdd:05c8`, which loops sound 0 of
   0x105b over every channel at priority 0x7f, the screen-wipe sounds
-  (`1473:0479`: 0x1039 sound 25 on, looped at priority 10) and the race movie music 0x30ca.
+  (`1473:0479`: 0x1039 sound 25 on, looped at priority 10).
 
 The engine runs this driver port (`tlc::bmf::Driver`) with the `oplon` OPL2 emulator (MIT)
 on the audio thread through `cpal`, so channel sharing, mutes and callbacks behave as in
