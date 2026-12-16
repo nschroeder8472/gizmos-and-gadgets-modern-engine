@@ -61,6 +61,9 @@ pub mod cmd {
     pub const ALIGN_HOLE_LEFT: u16 = 40;
     pub const ALIGN_HOLE_RIGHT: u16 = 41;
     pub const GOTO_IF_HOLE: u16 = 42;
+    /// A new player hint (`1834:054a`): `a` the hint, or -1 for the warehouse's moving
+    /// hint (0x104b with chimps, 0x1055 without), put off 5 ticks.
+    pub const HINT: u16 = 43;
     pub const SET_X_RIGHT: u16 = 46;
     pub const END: u16 = 1000;
 }

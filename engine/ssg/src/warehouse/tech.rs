@@ -131,6 +131,7 @@ impl Warehouse {
         }
         self.station = None;
         self.station_return = None;
+        self.drop_waiting_hints();
         self.tech = Some(Tech::new(assets, &assets.base_palette.clone()));
     }
 

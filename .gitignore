@@ -15,11 +15,7 @@ upscaled/
 work/
 engine/target/
 
-# Reverse-engineering artefacts derived from the original binary
-re/proj/
-re/ssg_flat.exe
-re/*.c
-re/*_log.txt
-re/overlay_map.json
-re/index/
+# Local analysis workspace
+re/
+pipeline/dis16.py
 deleted/

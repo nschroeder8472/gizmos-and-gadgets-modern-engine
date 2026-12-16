@@ -79,6 +79,17 @@ impl Core {
 /// An audio device is open: it drives the driver.
 static STREAMING: AtomicBool = AtomicBool::new(false);
 
+/// The Options menu's "Sound and Music" off (DGROUP 0x7c): the driver runs, unheard.
+static MUTED: AtomicBool = AtomicBool::new(false);
+
+pub fn set_muted(muted: bool) {
+    MUTED.store(muted, Ordering::Relaxed);
+}
+
+pub fn muted() -> bool {
+    MUTED.load(Ordering::Relaxed)
+}
+
 static CORE: LazyLock<Mutex<Core>> =
     LazyLock::new(|| Mutex::new(Core { driver: Driver::new(), chip: Chip(None), per_tick: 1.0, due: 0.0, owed: 0.0 }));
 
@@ -161,9 +172,10 @@ fn open_stream() -> Result<cpal::Stream, String> {
 
 fn fill<T: Copy>(data: &mut [T], channels: usize, convert: impl Fn(i16) -> T) {
     let mut core = CORE.lock().unwrap_or_else(|e| e.into_inner());
+    let muted = muted();
     for frame in data.chunks_mut(channels.max(1)) {
-        let s = convert(core.next_sample());
-        frame.fill(s);
+        let s = core.next_sample();
+        frame.fill(convert(if muted { 0 } else { s }));
     }
 }
 

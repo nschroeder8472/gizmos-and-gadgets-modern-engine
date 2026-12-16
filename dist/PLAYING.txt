@@ -1,56 +1,61 @@
-Super Solvers: Gizmos & Gadgets - reimplemented engine
-=======================================================
+Gizmos & Gadgets: modern engine
+===============================
 
-This is a new engine for the 1993 game Super Solvers: Gizmos & Gadgets. It does not
-include any of the game's pictures, sounds, music or text. It plays the data files of
-your own copy of the original DOS game.
+A new engine for the 1993 DOS game Super Solvers: Gizmos & Gadgets. It contains none of
+the game: no pictures, sounds, music or text. To play, you need your own copy of the
+original DOS game.
 
-The game belongs to its rights holders, not to this project. Please support the
-original by getting it through legitimate means, and please do not ask this project
-for the game's files: they will not be shared. The engine's code is open source under
-the MIT License (LICENSE).
+The game belongs to its rights holders, not to this project. Please do not ask for the
+game's files: they will not be shared. The engine's code is open source under the MIT
+License (LICENSE).
 
 What you need
 -------------
-The folder of the original game, with these files (any letter case):
+A folder holding the original DOS game's files (any letter case):
 
     gizmo000.dat  gizmo001.dat  gizmo002.dat  gizmo003.dat  gizmo004.dat  ssg.exe
 
-The engine never changes these files. Keep the game's own ssg.exe: the engine reads it.
-The engine's program is named gizmos so the two never clash.
+The engine only reads these files and never changes them. The ssg.exe must be the game's
+own DOS program: the engine reads it.
 
-Pointing the engine at your game
---------------------------------
-Any one of these works:
+Starting
+--------
+Easiest: put the engine (gizmos.exe, gizmos, or the app on macOS) in the same folder as
+the game's files, next to gizmo000.dat and ssg.exe, and start it there.
 
-1. Start the engine. If it does not find the game, it asks you to choose the folder.
-   The choice is remembered.
-2. Put the game's files in a folder named "game" next to the engine.
-3. Pass the folder on the command line:   gizmos /path/to/your/game
-4. Set the environment variable SSG_GAME_DIR to the folder.
+Windows: double-click gizmos.exe. If Windows says it protected your PC (the program is
+not signed), click "More info", then "Run anyway".
+
+macOS: drag "Gizmos & Gadgets.app" into Applications. The first time, right-click (or
+Control-click) it and choose Open. If macOS still refuses, run in Terminal:
+    xattr -dr com.apple.quarantine "/Applications/Gizmos & Gadgets.app"
+
+Linux: run ./gizmos. It needs X11 or Wayland with OpenGL, and ALSA for sound.
+
+When the engine is not in the game's folder, it asks you to choose that folder the first
+time, and remembers it. You can also give the folder when starting it (gizmos /path/to/the/game) or
+set the environment variable SSG_GAME_DIR to it.
+
+Keys
+----
+Arrows            walk; Up goes through doors and the green tube, Down picks up
+Shift + arrow     run
+Space             jump
+Ctrl              throw a banana
+Esc               save and exit (asks first)
+F1, F2, F3        the Help, File and Options menus (also Alt+H, Alt+F, Alt+O, or click
+                  a title at the top of the screen)
+Ctrl+S            sound on or off
+F11, Alt+Enter    window or full screen
+H                 picture style: sharp, smoothed, HD art (when installed), original
+[ and ]           softer or sharper edges in the sharp style
 
 Saves and settings
 ------------------
-Players, progress and settings are kept per user, not in the game folder:
+Players, progress and settings are kept per user, not in the game's folder:
 
     Windows  %APPDATA%\ssg-remaster
     macOS    ~/Library/Application Support/ssg-remaster
     Linux    ~/.local/share/ssg-remaster  (or $XDG_DATA_HOME/ssg-remaster)
 
 game_dir.txt there holds the game folder you chose; delete it to choose again.
-
-Keys
-----
-Arrows walk, Shift runs, Space jumps, Up enters doors, Down picks up, Ctrl throws a
-banana. H changes the picture mode; [ and ] change the softness. Esc opens the exit
-dialog.
-
-macOS
------
-The app is not signed. The first time, right-click (or Control-click) it and choose
-Open. If macOS still refuses, run:   xattr -dr com.apple.quarantine "Gizmos & Gadgets.app"
-
-Linux
------
-Needs X11 or Wayland with OpenGL, and ALSA for sound. Run ./gizmos from a terminal or a
-file manager.

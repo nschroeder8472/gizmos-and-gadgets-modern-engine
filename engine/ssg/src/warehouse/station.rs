@@ -91,6 +91,10 @@ const HINT_STATION: u16 = 0x1046;
 const HINT_NOT_READY: u16 = 0x1054;
 /// The terminal.
 const HINT_TERMINAL: u16 = 0x1043;
+/// "To build your vehicle, move the parts you want from the conveyor belt..."
+const HINT_UNLOAD: u16 = 0x1045;
+/// "Good job! You've finished building your vehicle!"
+const HINT_BUILT: u16 = 0x1053;
 
 struct Drag {
     part: u16,
@@ -245,8 +249,15 @@ impl Warehouse {
             rng: Rng::new(self.rng.next()),
             leave: false,
         });
-        // the station loop (2dee:0c89) puts it off by 0x490 ticks (8 seconds)
-        self.hint_after(HINT_STATION, 0x490 / crate::anim::TICKS_PER_FRAME);
+        // the room loop's waiting hints were dropped as it ended (3060:01fb)
+        self.drop_waiting_hints();
+        // the station loop (2dee:0c89) puts it off by 0x490 ticks (8 seconds), unless the
+        // player has left the station by then (DS:0x458a); with parts on the conveyor
+        // (DS:0x7afa, the parts carried) it shows how to unload them at once
+        self.hint_after(HINT_STATION, 0x490, super::HintIf::NotLeftStation);
+        if !self.parts.is_empty() {
+            self.hint(assets, HINT_UNLOAD);
+        }
     }
 
     fn vehicle_complete(&self) -> bool {
@@ -525,6 +536,10 @@ impl Warehouse {
             self.vehicle_bonus = true;
             self.score += 100;
             self.status.sync([self.parts_needed(), self.bananas_left, self.score]);
+        }
+        // 2dee:0dd1, after a part is put on the vehicle
+        if self.vehicle_bonus {
+            self.show_hint(HINT_BUILT);
         }
     }
 

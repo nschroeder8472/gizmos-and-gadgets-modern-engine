@@ -11,8 +11,8 @@ Search, for each image:
      group as the image gets a bonus.
 Used indices that no chosen palette defines are heavily penalised.
 
-Exact (image -> palette) pairs recovered from the engine code (palette_pairs.json,
-see re/find_palette_pairs.py) override the heuristic. Downstream stages read only
+Exact (image -> palette) pairs, when given (palette_pairs.json), override the
+heuristic. Downstream stages read only
 palette_map.json.
 
 usage: python palette_match.py <extracted_dir>
