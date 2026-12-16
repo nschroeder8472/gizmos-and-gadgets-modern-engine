@@ -42,6 +42,8 @@ impl Warehouse {
         s.words[4] = self.parts_on_vehicle as i16;
         s.words[5] = self.vehicle_bonus as i16;
         s.words[6] = self.paint.map_or(-1, |p| p as i16);
+        s.words[7] = self.left_station as i16;
+        s.words[8] = self.door_used as i16;
 
         // 153f:0385: who carries each part, and its flags
         s.parts = vec![(-1, 0); 150];
@@ -125,6 +127,8 @@ impl Warehouse {
         self.parts_on_vehicle = s.words[4].max(0) as u32;
         self.vehicle_bonus = s.words[5] != 0;
         self.paint = (s.words[6] >= 0).then_some(s.words[6] as u16);
+        self.left_station = s.words[7] != 0;
+        self.door_used = s.words[8] != 0;
 
         // 153f:03c9: the parts, carried in definition order
         self.parts.clear();

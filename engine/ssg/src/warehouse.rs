@@ -167,8 +167,13 @@ pub struct Warehouse {
     /// Message boxes waiting to be shown over the screen, first first; the game stops
     /// while one is up, as in the original's modal `3f56:0b1c`.
     pub messages: Vec<Message>,
-    /// A hint put off (`3060:0037`): its id and the game frames left.
-    delayed_hint: Option<(u16, u32)>,
+    /// Hints put off (`3060:0037`, at most five): id, ticks left, and what keeps it
+    /// from showing.
+    hint_queue: Vec<(u16, u32, HintIf)>,
+    /// DS:0x458a: the player has left the tube station since the building began.
+    pub(super) left_station: bool,
+    /// DS:0x458c: the player has come out of a puzzle door (`18f5:04cf`).
+    pub(super) door_used: bool,
     /// A closed puzzle door the player walked into: (room, static object index).
     pub puzzle_request: Option<(usize, usize)>,
     chimp_views: Vec<View>,
@@ -197,8 +202,8 @@ pub struct Warehouse {
     pub score: u32,
     /// The status bar under the room.
     status: StatusBar,
-    /// First-time help messages already shown (H records).
-    hints_shown: Vec<u16>,
+    /// New player hints already shown (DS:0x45a4, kept with the player).
+    pub hints_shown: Vec<u16>,
     vehicle: VehicleInfo,
     /// Needed parts on the vehicle (DS:0x4584).
     parts_on_vehicle: u32,
@@ -321,6 +326,25 @@ const PART_DEF_SIZE: usize = 0x8e;
 const PART_KINDS: usize = 0x2d;
 /// "You just recycled a part..."
 const HINT_RECYCLED: u16 = 0x1049;
+/// "Go through the gray doors to get puzzles..." (60 seconds into the room loop).
+const HINT_DOORS: u16 = 0x1048;
+/// The first part picked up that the vehicle needs, or one it does not (a decoration).
+const HINT_NEEDED_PART: u16 = 0x104a;
+const HINT_DECORATION: u16 = 0x1044;
+/// "You just used your last banana."
+const HINT_NO_BANANAS: u16 = 0x1051;
+/// The warehouse's moving hint, with chimps (the engine always has them).
+const HINT_MOVING: u16 = 0x104b;
+
+/// What keeps a hint put off from showing (its flag word, `3060:0037`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HintIf {
+    Always,
+    /// DS:0x458a.
+    NotLeftStation,
+    /// DS:0x458c.
+    NoDoorUsed,
+}
 /// "You've collected all the parts you need for your vehicle!..."
 const HINT_ALL_PARTS: u16 = 0x1050;
 /// "You already have 2 types of that part..."
@@ -438,7 +462,9 @@ impl Warehouse {
             station_return: None,
             clock: 0.0,
             messages: Vec::new(),
-            delayed_hint: None,
+            hint_queue: Vec::new(),
+            left_station: false,
+            door_used: false,
         };
         w.load(assets);
         w
@@ -624,9 +650,13 @@ impl Warehouse {
         self.kinds_needed.saturating_sub(kinds.len() as u32)
     }
 
-    /// A new player hint (`1e3d:0025`), once a game: a message box titled "New Player
-    /// Hint" with the sound 0x1056.
+    /// A new player hint (`3060:013b`), once for a player: a message box titled "New
+    /// Player Hint" with the sound 0x1056.
     fn hint(&mut self, _assets: &Assets, id: u16) {
+        self.show_hint(id);
+    }
+
+    fn show_hint(&mut self, id: u16) {
         if self.hints_shown.contains(&id) {
             return;
         }
@@ -634,12 +664,55 @@ impl Warehouse {
         self.messages.push(Message::Hint(id));
     }
 
-    /// `3060:0037`: a hint shown after `frames` game frames, if the player is still in
-    /// the tube station then.
-    fn hint_after(&mut self, id: u16, frames: u32) {
-        if !self.hints_shown.contains(&id) {
-            self.delayed_hint = Some((id, frames));
+    /// The first puzzle's hint (0x1052), which every puzzle module asks for as it opens:
+    /// true the first time.
+    pub fn first_puzzle_hint(&mut self) -> bool {
+        const FIRST_PUZZLE: u16 = 0x1052;
+        if self.hints_shown.contains(&FIRST_PUZZLE) {
+            return false;
         }
+        self.hints_shown.push(FIRST_PUZZLE);
+        true
+    }
+
+    /// `3060:0037`: a hint shown `ticks` ticks later unless `cond` holds then; one not
+    /// shown yet, and at most five waiting.
+    fn hint_after(&mut self, id: u16, ticks: u32, cond: HintIf) {
+        if !self.hints_shown.contains(&id) && self.hint_queue.len() < 5 {
+            self.hint_queue.push((id, ticks, cond));
+        }
+    }
+
+    /// `3060:00bc`, each frame of the room and station loops: the hint due first, once
+    /// its time has passed, shows unless its condition holds.
+    fn hint_queue_frame(&mut self) {
+        for h in self.hint_queue.iter_mut() {
+            h.1 = h.1.saturating_sub(crate::anim::TICKS_PER_FRAME);
+        }
+        let Some(i) = (0..self.hint_queue.len()).min_by_key(|&i| self.hint_queue[i].1) else { return };
+        if self.hint_queue[i].1 > 0 {
+            return;
+        }
+        let (id, _, cond) = self.hint_queue.remove(i);
+        let blocked = match cond {
+            HintIf::Always => false,
+            HintIf::NotLeftStation => self.left_station,
+            HintIf::NoDoorUsed => self.door_used,
+        };
+        if !blocked {
+            self.show_hint(id);
+        }
+    }
+
+    /// `3060:01fb`: the room loop ends (a puzzle, the tube station, a race), and the hints
+    /// waiting are dropped.
+    pub(super) fn drop_waiting_hints(&mut self) {
+        self.hint_queue.clear();
+    }
+
+    /// `12e0:0619`: the room loop begins, and puts off the doors hint by 60 seconds.
+    pub fn room_loop_begins(&mut self) {
+        self.hint_after(HINT_DOORS, 0x2238, HintIf::NoDoorUsed);
     }
 
     /// The mouse over the status bar: scrolling the list, dragging a part to the can.
@@ -801,6 +874,7 @@ impl Warehouse {
         p.y = kind.floor_y(p.floor);
         p.y_set = false;
         p.set(st::OUT_OF_OPEN_DOOR);
+        self.door_used = true;
     }
 
     fn current(&self) -> Option<&Room> {
@@ -849,6 +923,13 @@ impl Warehouse {
                 *b = (*b).max(old);
             }
             fresh.player_name = std::mem::take(&mut self.player_name);
+            fresh.hints_shown = std::mem::take(&mut self.hints_shown);
+            // DS:0x458a and 0x458c last through a building (12e0:0619 clears 0x458a at
+            // its first level)
+            if self.level / 5 == fresh.level / 5 && !fresh.level.is_multiple_of(5) {
+                fresh.left_station = self.left_station;
+                fresh.door_used = self.door_used;
+            }
             *self = fresh;
         } else {
             self.room = self.usable_room(self.room.min(self.room_count().saturating_sub(1)));
@@ -947,6 +1028,7 @@ impl Warehouse {
     /// Puts the player in the current room: down the green pipe if it has one, else out of
     /// its open door, else standing on the bottom floor.
     pub fn spawn_player(&mut self) {
+        self.room_loop_begins();
         let Some(room) = self.current().cloned() else { return };
         let Some(view) = self.view() else { return };
         let (kind, script) = (view.kind, view.script.clone());
@@ -1016,15 +1098,8 @@ impl Warehouse {
         }
         self.status.tick();
         self.status.values([self.parts_needed(), self.bananas_left, self.score]);
-        if let Some((id, left)) = self.delayed_hint.as_mut() {
-            *left = left.saturating_sub(1);
-            if *left == 0 {
-                let id = *id;
-                self.delayed_hint = None;
-                if self.station.is_some() && self.station_return.is_some() && !self.in_race() && !self.in_tech() {
-                    self.hint(assets, id);
-                }
-            }
+        if !self.in_race() && !self.in_tech() {
+            self.hint_queue_frame();
         }
         if self.in_tech() {
             self.tech_frame(assets);
@@ -1040,7 +1115,9 @@ impl Warehouse {
                 // 2dee:0e4a, state 8: back down the green pipe
                 self.station = None;
                 self.station_return = None;
+                self.left_station = true;
                 self.enter_room(assets, back);
+                self.room_loop_begins();
                 if let Some(p) = self.player.as_mut() {
                     p.set(st::PIPE_DOWN);
                 }
@@ -1339,8 +1416,11 @@ impl Warehouse {
                                 self.parts.push(k.part);
                                 let items = self.status_items();
                                 self.status.added(&items);
+                                // 1834:0cef: put off by no time, so they come in turn
+                                let needed = self.part_defs.get(k.part as usize).is_some_and(|d| d.needed);
+                                self.hint_after(if needed { HINT_NEEDED_PART } else { HINT_DECORATION }, 0, HintIf::Always);
                                 if before > 0 && self.parts_needed() == 0 {
-                                    self.hint(assets, HINT_ALL_PARTS);
+                                    self.hint_after(HINT_ALL_PARTS, 0, HintIf::Always);
                                 }
                             }
                         }
@@ -1348,6 +1428,8 @@ impl Warehouse {
                 }
                 Event::BananaGone | Event::DropPart => {}
                 Event::HitByChimp => self.hit_by_chimp(),
+                Event::Hint(-1) => self.hint_after(HINT_MOVING, 5, HintIf::Always),
+                Event::Hint(id) => self.hint_after(id as u16, 0, HintIf::Always),
                 Event::Transition => {
                     let left = p.facing_left();
                     match self.pending.take() {
@@ -1368,9 +1450,11 @@ impl Warehouse {
                             // A closed door asks for a puzzle; the player is back in front of
                             // the door when the puzzle screen closes.
                             self.puzzle_request = Some((self.room, door));
+                            self.drop_waiting_hints();
                             p.set(st::OUT_OF_CLOSED_DOOR);
                         }
                         Some(Pending::Pipe) => {
+                            self.drop_waiting_hints();
                             self.station_return = Some(self.room);
                             self.enter_room(assets, TUBE_STATION);
                             self.open_station(assets);
@@ -1402,6 +1486,7 @@ impl Warehouse {
             level: if self.chosen { (self.level % 5) as i16 } else { 0 },
             best: self.best,
             puzzles,
+            hints: std::array::from_fn(|i| self.hints_shown.contains(&(crate::save::FIRST_HINT + i as u16))),
             races_won: self.races_won,
             area_colors: self.area_colors,
             levels: self.levels.clone(),
@@ -1414,6 +1499,7 @@ impl Warehouse {
         self.score = g.score;
         self.best = g.best;
         self.races_won = g.races_won;
+        self.hints_shown = (0..crate::save::HINT_COUNT as u16).filter(|&i| g.hints[i as usize]).map(|i| crate::save::FIRST_HINT + i).collect();
         self.area_colors = g.area_colors;
         self.levels = g.levels.clone();
         self.chosen = g.building >= 0;
@@ -1640,6 +1726,10 @@ impl Warehouse {
                     if r == here && !self.bananas.is_empty() {
                         self.bananas.remove(hit.unwrap_or(0));
                     }
+                    // 1834:040c: the last banana is eaten
+                    if self.bananas_left == 0 {
+                        self.hint_after(HINT_NO_BANANAS, 0, HintIf::Always);
+                    }
                 }
                 if event == Event::PickUp {
                     if let Some((x, f)) = c.target.take() {
@@ -1721,6 +1811,9 @@ impl Warehouse {
             let gone = b.e.events.drain(..).any(|e| e == Event::BananaGone);
             if !gone {
                 keep.push(b);
+            } else if self.bananas_left == 0 {
+                // 1834:03de: the last banana has landed
+                self.hint_after(HINT_NO_BANANAS, 0, HintIf::Always);
             }
         }
         self.bananas = keep;

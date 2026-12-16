@@ -7,6 +7,7 @@
 //! 0x4590 i16 area          0x4592 i16 building (-1 before the first)
 //! 0x4594 i16 level in the building                   0x4596 i16 best level won [3]
 //! 0x459c i16 level in progress [3] (its state at 0x47e0 + building x 0x6ba)
+//! 0x45a4 i16 new player hints shown [19], for hints 0x1043..0x1055 (`3060:013b`)
 //! 0x45d0 i16 puzzle results [8 types x 33], non-zero once solved
 //! 0x5c0e u16 races won     0x5c10 u8 vehicle colour per area [15]
 //! ```
@@ -27,6 +28,10 @@ const BUILDING: usize = 0x4592 - BASE;
 const LEVEL: usize = 0x4594 - BASE;
 const BEST: usize = 0x4596 - BASE;
 const IN_PROGRESS: usize = 0x459c - BASE;
+const HINTS: usize = 0x45a4 - BASE;
+/// New player hints 0x1043..=0x1055, one flag each.
+pub const HINT_COUNT: usize = 19;
+pub const FIRST_HINT: u16 = 0x1043;
 const PUZZLES: usize = 0x45d0 - BASE;
 const LEVEL_STATES: usize = 0x47e0 - BASE;
 const LEVEL_STATE_SIZE: usize = 0x6ba;
@@ -45,6 +50,8 @@ pub struct SaveGame {
     pub best: [i8; 3],
     /// Per puzzle type, solved puzzles.
     pub puzzles: Vec<Vec<bool>>,
+    /// The new player hints already shown (0x1043 + i).
+    pub hints: [bool; HINT_COUNT],
     pub races_won: u16,
     pub area_colors: [u8; 15],
     /// Per building, the level left in progress.
@@ -194,6 +201,7 @@ impl SaveGame {
             level: word(d, LEVEL),
             best,
             puzzles,
+            hints: std::array::from_fn(|i| word(d, HINTS + 2 * i) != 0),
             races_won: word(d, RACES_WON) as u16,
             area_colors,
             levels,
@@ -233,6 +241,9 @@ impl SaveGame {
                 }
             }
         }
+        for (i, &h) in self.hints.iter().enumerate() {
+            put(d, HINTS + 2 * i, h as i16);
+        }
         put(d, RACES_WON, self.races_won as i16);
         d[COLORS..COLORS + 15].copy_from_slice(&self.area_colors);
     }
@@ -264,6 +275,7 @@ mod tests {
         g.puzzles[7][0] = true;
         g.races_won = 7;
         g.area_colors[6] = 3;
+        g.hints[0x104d - 0x1043] = true;
         let mut level = LevelState::default();
         level.words[1] = 7;
         level.parts[2] = (0, 0x8000);
@@ -276,6 +288,8 @@ mod tests {
         g.write(&mut d);
         assert_eq!(SaveGame::parse(&d, &counts), Some(g));
         assert_eq!(word(&d, AREA), 7);
+        // the hint's flag where 3060:013b sets it
+        assert_eq!(word(&d, 0x45a4 + 2 * (0x104d - 0x1043) - BASE), 1);
         // the flag, and the state where the original keeps it
         assert_eq!(word(&d, 0x459e - BASE), 1);
         assert_eq!(word(&d, 0x47e0 + 0x6ba + 2 - BASE), 7);

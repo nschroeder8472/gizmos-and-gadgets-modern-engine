@@ -248,6 +248,8 @@ async fn main() {
     }
     let puzzle_shot = std::env::var("SSG_SHOT_PUZZLE").ok();
     let mut puzzle: Option<(puzzle_screen::PuzzleScreen, Option<(usize, usize)>)> = None;
+    // the first puzzle's new player hint over the puzzle screen, with its sound
+    let mut puzzle_notice: Option<(dialog::Dialog, sound::Group)> = None;
     let mut book = puzzles::Book::new(&assets.exe.puzzle_counts().unwrap_or_default());
     let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u32).unwrap_or(1);
     let mut puzzle_rng = anim::Rng::new(seed);
@@ -381,6 +383,16 @@ async fn main() {
                 pz.update(&mut assets, &scr, get_frame_time().min(0.1) as f64);
             }
             pz.draw(&mut assets, &scr);
+            if let Some((d, _)) = puzzle_notice.as_mut() {
+                // 3060:013b is modal: the puzzle waits under it
+                d.draw(&scr, &assets.base_palette, assets.use_hd);
+                if walk_shot.is_some() || puzzle_shot.is_some() || d.closed() {
+                    puzzle_notice = None;
+                }
+                present.finish();
+                next_frame().await;
+                continue;
+            }
             let hud = format!("{} puzzle {}  {mode}   {}", pz.kind().name(), pz.number() + 1, pz.help());
             present.finish();
             draw_hud(&hud);
@@ -406,6 +418,8 @@ async fn main() {
                 puzzle = None;
                 if let Some(wh) = warehouse.as_mut() {
                     wh.resume_music(&assets);
+                    // state 8 leads back into the room loop (12e0:0619)
+                    wh.room_loop_begins();
                 }
             }
             present.finish();
@@ -503,6 +517,14 @@ async fn main() {
                     puzzle = puzzle_screen::PuzzleScreen::new(&mut assets, t, n).map(|p| (p, door));
                     if puzzle.is_some() {
                         wh.pause_music();
+                        // every puzzle module asks for hint 0x1052 as it opens
+                        if wh.first_puzzle_hint() {
+                            if let Some(d) = dialog::Dialog::hint(&assets, 0x1052) {
+                                let s = sound::Group::single(&assets, 0x1056);
+                                s.play(0, 0x32 + 0x3f, false);
+                                puzzle_notice = Some((d, s));
+                            }
+                        }
                     }
                 }
             }

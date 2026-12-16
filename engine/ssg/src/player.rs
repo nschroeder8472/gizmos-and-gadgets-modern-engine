@@ -111,6 +111,8 @@ pub enum Event {
     DropPart,
     /// Knocked over by a chimp (HIT_BY_CHIMP, `18f5:0180`): it takes a part.
     HitByChimp,
+    /// A new player hint (HINT): its id, or -1 for the warehouse's moving hint.
+    Hint(i16),
 }
 
 pub struct Player {
@@ -370,8 +372,12 @@ impl Player {
                         }
                         self.pc += 1;
                     }
+                    cmd::HINT => {
+                        self.events.push(Event::Hint(a));
+                        self.pc += 1;
+                    }
                     cmd::END => return,
-                    // Items, chimps and hints are not handled yet.
+                    // Items and chimps are not handled yet.
                     _ => self.pc += 1,
                 },
             }

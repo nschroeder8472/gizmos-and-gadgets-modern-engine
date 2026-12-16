@@ -569,6 +569,42 @@ recoloured to the row's colours, from the table at DS:0x131a: 0x10-0x12 (red) an
   The original counts them on the puzzle's solved panel (x01 0x1091 at y 165), while the
   engine adds them when the puzzle closes, and the score sound plays once in the room.
 
+### New player hints
+
+The H-titled message boxes 0x1043-0x1055 ("New Player Hint", sound 0x1056 at priority
+0x32) are shown once for a player: `3060:013b` shows one unless its flag at DS:0x45a4 +
+2 x (id - 0x1043) is set, then sets it. The flags are part of the player's record, so they
+are saved with the game. A menu option (S 0x1066, "Do you want the New Player Hints off?",
+DS:0x52) turns them all off; the engine has no menu bar yet and keeps them on.
+
+`3060:0037(id, ticks, flag)` puts a hint off: up to five wait in a list, and each frame of
+the room loop (`12e0:0619`) and the tube station loop (`2dee:0c89`) `3060:00bc` takes the
+one due first once its time has passed and shows it unless the flag word is non-zero. The
+list is dropped when the room loop ends (`3060:01fb`): for a puzzle, the tube station, a
+race.
+
+| hint | when | where |
+|---|---|---|
+| 0x1043 | the terminal opens | `2dee:0c89` |
+| 0x1044 / 0x104a | a part picked up that the vehicle does not / does need (put off by 0) | `1834:0cef` |
+| 0x1045 | arriving in the tube station with parts on the conveyor (DS:0x7afa) | `2dee:0d1b` |
+| 0x1046 | 0x490 ticks into the tube station, unless the player has left it since the building began (DS:0x458a) | `2dee:0d09` |
+| 0x1047 | a third part of a kind | `1834:0b95` |
+| 0x1048 | 0x2238 ticks (60 seconds) into the room loop, unless the player has come out of a puzzle door (DS:0x458c, `18f5:04cf`) | `12e0:0619` |
+| 0x1049 | a part recycled | `1a04:0a82` |
+| 0x104b / 0x1055 | entity script command 43 with -1, put off 5 ticks: with chimps (DS:0x4578) / without | `1834:054a` |
+| 0x104d | entity script command 43 with the id: the player's hit-by-chimp states 48-51 | `1834:054a` |
+| 0x104f | a race lost, on the board | `2fcb:0325` |
+| 0x1050 | parts needed reaches 0 | `1834:0d2c` |
+| 0x1051 | a banana lands or is eaten with none left | `1834:03de`, `040c` |
+| 0x1052 | a puzzle opens (every puzzle module) | e.g. `3b2f:1ed0` |
+| 0x1053 | a part put on the vehicle once it is complete | `2dee:0dd1` |
+| 0x1054 | the race door before the vehicle is complete | `2dee:0c89` |
+
+Command 43 with -1 is only in state 53 of the six-floor rooms' player script (S 0x1034).
+Nothing in the DOS program shows 0x104c ("1st time SS walks over a part") or 0x104e ("1st
+time win race").
+
 ## Resource index
 
 `re/index_resources.py` finds the resource loader (`14ff:000d`) and every function that passes

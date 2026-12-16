@@ -430,6 +430,7 @@ impl Warehouse {
         // 2fcb:0640: the level is over, nothing to resume (saved by 2b5a:01ea)
         self.level_finished();
         self.save_request = true;
+        self.drop_waiting_hints();
         let area = self.level;
         let building = area / 5;
         let word = |assets: &Assets, t: u16, i: usize| assets.exe.ds_word(t + 2 * i as u16).unwrap_or(0);
