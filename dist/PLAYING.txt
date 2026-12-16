@@ -5,6 +5,11 @@ This is a new engine for the 1993 game Super Solvers: Gizmos & Gadgets. It does 
 include any of the game's pictures, sounds, music or text. It plays the data files of
 your own copy of the original DOS game.
 
+The game belongs to its rights holders, not to this project. Please support the
+original by getting it through legitimate means, and please do not ask this project
+for the game's files: they will not be shared. The engine's code is open source under
+the MIT License (LICENSE).
+
 What you need
 -------------
 The folder of the original game, with these files (any letter case):

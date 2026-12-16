@@ -2,6 +2,7 @@
 name = "ssg"
 version = "0.1.0"
 edition = "2021"
+license = "MIT"
 description = "Super Solvers: Gizmos & Gadgets engine reimplementation with HD asset support"
 
 [dependencies]

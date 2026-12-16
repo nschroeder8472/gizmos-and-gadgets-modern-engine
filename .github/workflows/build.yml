@@ -1,7 +1,7 @@
 # Builds the engine for Windows, macOS and Linux and uploads each as an artifact.
 # A pushed tag v* also publishes the three packages as a GitHub release.
 #
-# The packages hold only the engine and PLAYING.txt: no game data. Players point the
+# The packages hold only the engine, PLAYING.txt and LICENSE: no game data. Players point the
 # engine at their own copy of the original game (see dist/PLAYING.txt).
 
 name: build
@@ -75,6 +75,7 @@ jobs:
           # reads, and copying the game in beside the engine would overwrite one with the other
           cp target/release/ssg.exe "$pkg/gizmos.exe"
           cp ../dist/PLAYING.txt "$pkg/"
+          cp ../LICENSE "$pkg/"
 
       - name: Build and package (Linux)
         if: runner.os == 'Linux'
@@ -85,6 +86,7 @@ jobs:
           mkdir -p "../$name"
           cp target/release/ssg "../$name/gizmos"
           cp ../dist/PLAYING.txt "../$name/"
+          cp ../LICENSE "../$name/"
           # a tarball keeps the executable bit, which artifact zips drop
           tar -C .. -czf "../$name.tar.gz" "$name"
           mkdir -p "$GITHUB_WORKSPACE/out" && mv "../$name.tar.gz" "$GITHUB_WORKSPACE/out/"
@@ -102,6 +104,7 @@ jobs:
             target/aarch64-apple-darwin/release/ssg target/x86_64-apple-darwin/release/ssg
           sed "s/VERSION/${{ steps.version.outputs.version }}/g" ../dist/macos/Info.plist > "$app/Contents/Info.plist"
           cp ../dist/PLAYING.txt "../$name/"
+          cp ../LICENSE "../$name/"
           tar -C .. -czf "../$name.tar.gz" "$name"
           mkdir -p "$GITHUB_WORKSPACE/out" && mv "../$name.tar.gz" "$GITHUB_WORKSPACE/out/"
 

@@ -2,6 +2,7 @@
 name = "tlc"
 version = "0.1.0"
 edition = "2021"
+license = "MIT"
 description = "Readers for The Learning Company DOS resource formats (MR archives, LPX images, palettes, delta animations)"
 
 [dependencies]

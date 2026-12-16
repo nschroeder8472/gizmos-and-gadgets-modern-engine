@@ -8,6 +8,25 @@ binary: 16-bit real-mode code hard-codes 320x200.
 The first target is *Super Solvers: Gizmos & Gadgets* (DOS, TLC 1993), in
 `super-solvers-gizmos-gadgets/`. The original files are never modified.
 
+## The game is not included, and not mine
+
+I do not own *Super Solvers: Gizmos & Gadgets*. The game, its pictures, sounds, music, text
+and program belong to its rights holders (The Learning Company and its successors). This
+project contains only new code: no game files are in this repository or in its builds, and
+the engine needs a copy of the original game to play.
+
+Please support the original: get the game through legitimate means, such as a copy you
+own or a store that sells it.
+
+Please do not ask me, in issues or anywhere else, for the game's files. I will not share
+them, and such requests will be closed.
+
+## License
+
+The code in this repository is open source under the MIT License (see `LICENSE`). The
+license covers this project's own code only, not the original game or anything made from
+its files (extracted pictures, HD art packs), which this repository does not distribute.
+
 ## Layout
 
 | Path | What |
@@ -46,7 +65,7 @@ the working directory for imports.
 `.github/workflows/build.yml` builds the engine on every push for Windows (x64), Linux
 (x64, a tarball) and macOS (a universal `Gizmos & Gadgets.app` in a tarball), runs the tests
 and uploads each package as an artifact; a tag `v*` also publishes them as a release. A
-package holds the engine and `dist/PLAYING.txt` only. No game data is built into the engine
+package holds the engine, `dist/PLAYING.txt` and `LICENSE` only. No game data is built into the engine
 or shipped with it, and the tests that read game data skip when it is missing.
 
 The engine reads the player's own copy of the original game at run time
