@@ -1012,8 +1012,197 @@ mod tests {
         assert!(chain_solves(b, rack));
     }
 
+    /// Whether a gear of type `t` at (col, row) touches the teeth of rack `r` with the
+    /// rack moved up to `travel` thirds of a point either way, and whether it does at the
+    /// rack's starting place.
+    fn rack_contact(t: i16, col: i16, row: i16, r: &Obj, travel: i16) -> (bool, bool) {
+        let (gp, gc, rp, rc) = match r.t {
+            H_TEETH => (col, row, r.x, r.y),
+            V_TEETH => (row, col, r.y, r.x),
+            _ => return (false, false),
+        };
+        let s = rc - gc;
+        let side = s == t + 1 || s == -(t + 2);
+        let within = |m: i16| (gp + t) * 3 + (t ^ 1) + m >= rp && rp + r.len * 2 + m >= (gp - t) * 3;
+        (side && within(travel), side && within(0))
+    }
+
+    /// How far a rack is taken to move while cranking, in thirds of a point.
+    const TRAVEL: i16 = 6;
+
+    /// Gears on the board, with the crank as a small gear: (index, type, col, row).
+    fn gears_on(b: &Board) -> Vec<(usize, i16, i16, i16)> {
+        b.objs
+            .iter()
+            .enumerate()
+            .filter(|(_, o)| (o.t <= LARGE && o.x != OFF_BOARD) || o.t == CRANK)
+            .map(|(i, o)| (i, if o.t == CRANK { SMALL } else { o.t }, o.x, o.y))
+            .collect()
+    }
+
+    /// Whether gears of types a and b at these points mesh.
+    fn meshes(a: i16, ax: i16, ay: i16, b: i16, bx: i16, by: i16) -> bool {
+        let (dx, dy) = ((ax - bx).abs(), (ay - by).abs());
+        dx <= 4 && dy <= 4 && MESH[a as usize][b as usize][dy as usize][dx as usize] != 0
+    }
+
+    /// Shortest chains of gears (small or large) from any gear on the board to a point
+    /// where a gear drives rack `rack`, one per (end, parity). A chain link may only mesh
+    /// with the link before it, and may not touch any other rack's teeth. Parity is
+    /// counted from the crank: `parity[i]` for gears on the board.
+    fn chains_to(b: &Board, parity: &std::collections::HashMap<usize, u8>, rack: usize) -> Vec<Vec<(i16, i16, i16, u8)>> {
+        use std::collections::{HashMap, VecDeque};
+        type Node = (i16, i16, i16, u8);
+        let on = gears_on(b);
+        let free = |t: i16, x: i16, y: i16| {
+            b.dot(x, y)
+                && on.iter().all(|&(_, ot, ox, oy)| {
+                    let (dx, dy) = ((x - ox) as i32, (y - oy) as i32);
+                    dx * dx + dy * dy >= MIN_DIST2[t as usize][ot as usize]
+                })
+                && b.objs.iter().enumerate().all(|(j, o)| j == rack || !rack_contact(t, x, y, o, TRAVEL).0)
+        };
+        let mut prev: HashMap<Node, Option<Node>> = HashMap::new();
+        let mut q = VecDeque::new();
+        let mut ends = Vec::new();
+        // first links: next to one gear on the board and meshing no other
+        for &(i, gt, gx, gy) in &on {
+            for t in [SMALL, LARGE] {
+                for dy in -4..=4 {
+                    for dx in -4..=4 {
+                        let (x, y) = (gx + dx, gy + dy);
+                        let n = (t, x, y, parity[&i] ^ 1);
+                        if meshes(t, x, y, gt, gx, gy)
+                            && free(t, x, y)
+                            && on.iter().filter(|&&(_, ot, ox, oy)| meshes(t, x, y, ot, ox, oy)).count() == 1
+                            && !prev.contains_key(&n)
+                        {
+                            prev.insert(n, None);
+                            q.push_back(n);
+                        }
+                    }
+                }
+            }
+        }
+        while let Some(n @ (t, x, y, p)) = q.pop_front() {
+            if rack_contact(t, x, y, &b.objs[rack], 0).1 {
+                ends.push(n);
+                continue;
+            }
+            for nt in [SMALL, LARGE] {
+                for dy in -4..=4 {
+                    for dx in -4..=4 {
+                        let (nx, ny) = (x + dx, y + dy);
+                        let m = (nt, nx, ny, p ^ 1);
+                        if meshes(nt, nx, ny, t, x, y)
+                            && free(nt, nx, ny)
+                            && !on.iter().any(|&(_, ot, ox, oy)| meshes(nt, nx, ny, ot, ox, oy))
+                            && !prev.contains_key(&m)
+                        {
+                            prev.insert(m, Some(n));
+                            q.push_back(m);
+                        }
+                    }
+                }
+            }
+        }
+        ends.into_iter()
+            .map(|e| {
+                let mut path = vec![e];
+                while let Some(Some(p)) = prev.get(path.last().unwrap()) {
+                    path.push(*p);
+                }
+                path.reverse();
+                path
+            })
+            .collect()
+    }
+
+    /// Places a chain; false when a link is refused, meshes a link other than the one
+    /// before it, or the sidebar runs out.
+    fn place_chain(b: &mut Board, parity: &mut std::collections::HashMap<usize, u8>, chain: &[(i16, i16, i16, u8)]) -> bool {
+        for &(t, x, y, p) in chain {
+            if gears_on(b).iter().filter(|&&(_, ot, ox, oy)| meshes(t, x, y, ot, ox, oy)).count() != 1 {
+                return false;
+            }
+            let Some(g) = b.take_from_sidebar(t) else { return false };
+            if !b.drop(g, GEAR_X[t as usize] + x as i32 * 9, GEAR_Y[t as usize] + y as i32 * 9) {
+                return false;
+            }
+            parity.insert(g, p);
+        }
+        true
+    }
+
+    /// Drives every rack the crank does not reach: for each rack in turn, tries its
+    /// chains (both parities, every end), depth first, until cranking solves.
+    fn racks_solve(b: &Board, parity: &std::collections::HashMap<usize, u8>, racks: &[usize], budget: &mut u32) -> Option<Board> {
+        let Some((&r, rest)) = racks.split_first() else {
+            return crank_solves(b).then(|| b.clone());
+        };
+        let mut chains = chains_to(b, parity, r);
+        // a few of each parity, shortest first
+        chains.sort_by_key(|c| c.len());
+        let mut tried = [0; 2];
+        for c in chains {
+            let p = c.last().unwrap().3 as usize;
+            if tried[p] == 6 || *budget == 0 {
+                continue;
+            }
+            tried[p] += 1;
+            *budget -= 1;
+            let (mut nb, mut np) = (b.clone(), parity.clone());
+            if place_chain(&mut nb, &mut np, &c) {
+                if let Some(s) = racks_solve(&nb, &np, rest, budget) {
+                    return Some(s);
+                }
+            }
+        }
+        None
+    }
+
+    /// Solves a puzzle whose racks all sit on the board's edges or by the crank: the
+    /// racks the crank turns at the start need nothing, the others get a gear chain.
+    fn rack_puzzle_solves(b: &Board) -> Option<Board> {
+        let c = &b.objs[0];
+        let racks: Vec<usize> = (0..b.objs.len())
+            .filter(|&j| matches!(b.objs[j].t, H_TEETH | V_TEETH) && !rack_contact(SMALL, c.x, c.y, &b.objs[j], 0).1)
+            .collect();
+        let parity = std::collections::HashMap::from([(0, 0)]);
+        // every order of the racks
+        let mut orders = vec![racks.clone()];
+        let mut perm = racks;
+        while next_permutation(&mut perm) {
+            orders.push(perm.clone());
+        }
+        let mut budget = 20_000;
+        orders.iter().find_map(|o| racks_solve(b, &parity, o, &mut budget))
+    }
+
+    fn next_permutation(v: &mut [usize]) -> bool {
+        let Some(i) = (1..v.len()).rev().find(|&i| v[i - 1] < v[i]) else { return false };
+        let j = (i..v.len()).rev().find(|&j| v[j] > v[i - 1]).unwrap();
+        v.swap(i - 1, j);
+        v[i..].reverse();
+        true
+    }
+
+    #[test]
+    fn four_rack_puzzles_solve_with_gear_chains() {
+        let Some(bs) = boards() else { return };
+        // puzzles 25 and 26: two racks on each side edge (and in 26 one by the crank),
+        // each pair moving apart to press the buttons above and below them
+        for n in [25, 26] {
+            assert!(!crank_solves(&bs[n - 1]), "puzzle {n} solved without gears");
+            let s = rack_puzzle_solves(&bs[n - 1]);
+            let s = s.unwrap_or_else(|| panic!("no gear chains solve puzzle {n}"));
+            let used = s.objs.iter().filter(|o| o.t <= LARGE && o.x != OFF_BOARD).count();
+            eprintln!("puzzle {n}: solved with {used} gears");
+        }
+    }
+
     /// Puzzles 22, 25 and 26 are open fields (nearly every point an axle, 20-30 gears)
-    /// that this search cannot cover; 22 is checked with a gear chain above.
+    /// that this search cannot cover; they are checked with gear chains above.
     #[test]
     fn every_puzzle_can_be_solved() {
         let Some(bs) = boards() else { return };

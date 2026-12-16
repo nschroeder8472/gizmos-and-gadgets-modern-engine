@@ -674,7 +674,9 @@ Tests:
 - Puzzle 1 is solved by putting the large gear on its axle, and not without it.
 - A search over gear placements solves 28 of the 31 puzzles.
 - Puzzle 22, an open field, is solved by a chain of small gears.
-- Puzzles 25 and 26 (four racks on an open field) are too large for the search.
+- Puzzles 25 and 26 (four racks on an open field) are too large for that search. A
+  search that lays a chain of gears to each rack the crank does not reach, in every order
+  and with both directions, solves each of them with 12 gears.
 
 ### Jigsaw puzzle in the engine
 
