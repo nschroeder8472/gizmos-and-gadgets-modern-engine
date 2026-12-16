@@ -1,6 +1,6 @@
 """TLC "MR" resource archives (Super Solvers: Gizmos & Gadgets, DOS 1993).
 
-Reverse engineered from ssg.exe (Borland C++ 1991):
+Where ssg.exe (Borland C++ 1991) handles them:
   - loader:       segment 0x4ff  (offset 0x0d)
   - decompressor: segment 0xb48  (offset 0x2aa)
 

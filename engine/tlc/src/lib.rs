@@ -1,6 +1,6 @@
 //! Readers for The Learning Company's DOS resource formats, as used by
-//! *Super Solvers: Gizmos & Gadgets* (1993). See the project README for the
-//! reverse-engineering notes behind each format.
+//! *Super Solvers: Gizmos & Gadgets* (1993). The notes on each format are in
+//! `engine/tlc/README.md`.
 
 pub mod actor;
 pub mod anim;
