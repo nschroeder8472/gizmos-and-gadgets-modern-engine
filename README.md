@@ -30,10 +30,11 @@ Download the file for your system from the
 ### Windows (64-bit)
 
 1. Download `ssg-<version>-windows-x64.zip`.
-2. Right-click it, choose **Extract All**, and pick where the folder should go, for
-   example your Documents folder.
-3. Open the extracted folder and double-click `gizmos.exe`.
-4. Windows may warn that it protected your PC, because the program is not signed. Click
+2. Right-click it and choose **Extract All**.
+3. Copy `gizmos.exe` from the extracted folder into the folder that holds the game's files
+   (next to `gizmo000.dat` and `ssg.exe`).
+4. Double-click `gizmos.exe` there.
+5. Windows may warn that it protected your PC, because the program is not signed. Click
    **More info**, then **Run anyway**.
 
 To start it from the Start menu or the desktop, right-click `gizmos.exe` and choose
@@ -54,16 +55,16 @@ To start it from the Start menu or the desktop, right-click `gizmos.exe` and cho
 
        tar xzf ssg-<version>-linux-x64.tar.gz
 
-2. Run `./gizmos` in the unpacked folder. To start it from anywhere, copy `gizmos` to
-   `~/.local/bin`.
+2. Copy `gizmos` into the folder that holds the game's files and run `./gizmos` there.
 
 It needs X11 or Wayland with OpenGL, and ALSA for sound (present on most desktops).
 
 ## First start
 
-The first time, the engine asks you to choose the folder that holds the game's files. It
-remembers the folder. To choose again later, delete `game_dir.txt` from the saves folder
-(below).
+The engine finds the game on its own when it sits in the same folder as the game's files
+(Windows and Linux), or when the app sits in that folder (macOS). Otherwise it asks you
+to choose the folder the first time and remembers it. To choose again later, delete
+`game_dir.txt` from the saves folder (below).
 
 You can also give the folder when starting the engine, which skips the question:
 

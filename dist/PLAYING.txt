@@ -20,6 +20,9 @@ own DOS program: the engine reads it.
 
 Starting
 --------
+Easiest: put the engine (gizmos.exe, gizmos, or the app on macOS) in the same folder as
+the game's files, next to gizmo000.dat and ssg.exe, and start it there.
+
 Windows: double-click gizmos.exe. If Windows says it protected your PC (the program is
 not signed), click "More info", then "Run anyway".
 
@@ -29,8 +32,8 @@ Control-click) it and choose Open. If macOS still refuses, run in Terminal:
 
 Linux: run ./gizmos. It needs X11 or Wayland with OpenGL, and ALSA for sound.
 
-The first time, the engine asks you to choose the folder that holds the game's files, and
-remembers it. You can also give the folder when starting it (gizmos /path/to/the/game) or
+When the engine is not in the game's folder, it asks you to choose that folder the first
+time, and remembers it. You can also give the folder when starting it (gizmos /path/to/the/game) or
 set the environment variable SSG_GAME_DIR to it.
 
 Keys
