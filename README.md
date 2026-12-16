@@ -327,7 +327,8 @@ hold two of that kind, the first of them they got goes to another room. A chimp 
 banana puts down the first part it got where it is (DROP_PART in states 30/31,
 `2a80:00a1`), one per banana. A chimp coming on a third part of a kind on the floor does
 not take it (`1834:08d7` refuses it): the original takes the package away all the same,
-so the part is lost; the engine leaves it on the floor. The puzzle rewards are not done yet.
+so the part is lost; the engine leaves it on the floor. Solving a puzzle gives no part:
+its reward is the open passage behind the door and 400 points (see Puzzle doors).
 
 ### Tube station
 
@@ -952,8 +953,9 @@ With Enter on the solved message (DS:0xb144) the player comes out of the other e
 open door always leads to its other end.
 
 The engine follows all of this (`puzzles.rs`, `Warehouse::solve_door`). All eight puzzle types are
-playable. Solved flags last for the session; the original keeps
-them with the player.
+playable. As in the original, the solved puzzles are kept with the player's saved game
+(DS:0x45d0, `save.rs`). The scene does nothing else on a solve (`38e2:0000`, `38e2:00d4`):
+no part or other reward beyond the open doors and the points.
 
 ## Animation
 - **Timing**: the PIT is set to 1193182 / 8192 = 145.65 Hz. A game frame is 4 ticks (about 36.4 fps). Seconds are converted with `* 146`.
