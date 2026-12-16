@@ -7,7 +7,10 @@
 //! 0x4590 i16 area          0x4592 i16 building (-1 before the first)
 //! 0x4594 i16 level in the building                   0x4596 i16 best level won [3]
 //! 0x459c i16 level in progress [3] (its state at 0x47e0 + building x 0x6ba)
+//! 0x45a2 i16 new player hints off (DGROUP 0x52, the Options menu, `4106:00f8`)
 //! 0x45a4 i16 new player hints shown [19], for hints 0x1043..0x1055 (`3060:013b`)
+//! 0x45cc i16 sound and music off (DGROUP 0x7c, `4106:011e`; a new record takes the
+//!            setting in use, DS:0x1ad4)
 //! 0x45d0 i16 puzzle results [8 types x 33], non-zero once solved
 //! 0x5c0e u16 races won     0x5c10 u8 vehicle colour per area [15]
 //! ```
@@ -28,7 +31,9 @@ const BUILDING: usize = 0x4592 - BASE;
 const LEVEL: usize = 0x4594 - BASE;
 const BEST: usize = 0x4596 - BASE;
 const IN_PROGRESS: usize = 0x459c - BASE;
+const HINTS_OFF: usize = 0x45a2 - BASE;
 const HINTS: usize = 0x45a4 - BASE;
+const SOUND_OFF: usize = 0x45cc - BASE;
 /// New player hints 0x1043..=0x1055, one flag each.
 pub const HINT_COUNT: usize = 19;
 pub const FIRST_HINT: u16 = 0x1043;
@@ -52,6 +57,8 @@ pub struct SaveGame {
     pub puzzles: Vec<Vec<bool>>,
     /// The new player hints already shown (0x1043 + i).
     pub hints: [bool; HINT_COUNT],
+    pub hints_off: bool,
+    pub sound_off: bool,
     pub races_won: u16,
     pub area_colors: [u8; 15],
     /// Per building, the level left in progress.
@@ -159,6 +166,11 @@ fn put(d: &mut [u8], o: usize, v: i16) {
     d[o..o + 2].copy_from_slice(&v.to_le_bytes());
 }
 
+/// A new player's record takes the sound setting in use (`2b5a:0000`, DS:0x1ad4).
+pub fn set_sound_off(d: &mut [u8], off: bool) {
+    put(d, SOUND_OFF, off as i16);
+}
+
 /// `2b5a:0000`: a new player's record, all zero but the building and best levels (-1).
 pub fn fresh_record(record: u16) -> Vec<u8> {
     let mut d = vec![0u8; RECORD_SIZE];
@@ -202,6 +214,8 @@ impl SaveGame {
             best,
             puzzles,
             hints: std::array::from_fn(|i| word(d, HINTS + 2 * i) != 0),
+            hints_off: word(d, HINTS_OFF) != 0,
+            sound_off: word(d, SOUND_OFF) != 0,
             races_won: word(d, RACES_WON) as u16,
             area_colors,
             levels,
@@ -241,6 +255,8 @@ impl SaveGame {
                 }
             }
         }
+        put(d, HINTS_OFF, self.hints_off as i16);
+        put(d, SOUND_OFF, self.sound_off as i16);
         for (i, &h) in self.hints.iter().enumerate() {
             put(d, HINTS + 2 * i, h as i16);
         }
@@ -276,6 +292,8 @@ mod tests {
         g.races_won = 7;
         g.area_colors[6] = 3;
         g.hints[0x104d - 0x1043] = true;
+        g.hints_off = true;
+        g.sound_off = true;
         let mut level = LevelState::default();
         level.words[1] = 7;
         level.parts[2] = (0, 0x8000);
@@ -290,6 +308,7 @@ mod tests {
         assert_eq!(word(&d, AREA), 7);
         // the hint's flag where 3060:013b sets it
         assert_eq!(word(&d, 0x45a4 + 2 * (0x104d - 0x1043) - BASE), 1);
+        assert_eq!((word(&d, 0x45a2 - BASE), word(&d, 0x45cc - BASE)), (1, 1));
         // the flag, and the state where the original keeps it
         assert_eq!(word(&d, 0x459e - BASE), 1);
         assert_eq!(word(&d, 0x47e0 + 0x6ba + 2 - BASE), 7);

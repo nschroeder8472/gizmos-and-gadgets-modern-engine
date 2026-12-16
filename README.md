@@ -97,7 +97,7 @@ packs, being made from the game's pictures, are not shipped either.
 | Entity scripts (`S` 1033/1034 player, 103d/103e and 1041/1042 chimps, 1035/1036 banana) | Done: frame sizes plus per-state frame and command lists, format from ArcaneNibble's Win32 `eseq.py`. Frame steps move the entity by `dx` and draw it `dy` below its position |
 | Structured `D`, `L M` group sub-records | Not yet decoded |
 | AI upscale | SeedVR2 7B fp8 through ComfyUI is the chosen model. It turns dithered gradients into smooth tones, keeps text legible and takes about 1 s per screen on the RTX 5090. Images under 16 px fall back to 4x_NMKD-Siax. GAN models (Siax, Remacri, Real-ESRGAN) amplify dithering into texture |
-| Engine | Milestone 2: plays the opening sequence from the original animation scripts with original timing and palette fades, then a scene viewer. Loads the original data files, draws the picture as sharp pixels, smoothed by a pixel-art filter, with the HD pack, or as the original pixels (H cycles; SSG_SCALE=sharp, smooth, hd or original), maps the mouse to 320x200 coordinates. Build with `cd engine && cargo run --release -- [game_dir] [hd_dir]`. Milestone 3: full intro with story text, and the sign-in screen (player list, typing, buttons, `players.dat` in the original format, saved per user). Milestone 4 (in progress): warehouse rooms render from the area maps; the player walks, runs, turns, jumps and crouches, stops at walls, goes through side doors, falls through holes and floor gaps, rides vents and trampolines, takes the green pipe to the tube station and back, walks into puzzle doors and throws bananas; chimps ride around, use doors and holes, knock the player over and stop to eat bananas. All eight puzzle types play, with their sound effects (see Puzzles). Music and sounds play on the intro, sign-in, warehouse and tube station screens. The status bar shows the parts carried (scrolling, recycling by dragging a part to the can), the parts needed, bananas and score, with its sounds. The tube station builds the vehicle (conveyor, platform, paint, recycler, light, terminal). The ground and aircraft races run against Morty, with the board and its signs. The Technology Center shows the vehicles won and picks the building. The fifteenth race won leads to the ending movie. Esc opens the exit dialog. Progress is saved to the player's record in `players.dat` (score, buildings, races, puzzles, and a level left by quitting, resumed when its building is chosen again). Paddles fling the player up a floor |
+| Engine | Milestone 2: plays the opening sequence from the original animation scripts with original timing and palette fades, then a scene viewer. Loads the original data files, draws the picture as sharp pixels, smoothed by a pixel-art filter, with the HD pack, or as the original pixels (H cycles; SSG_SCALE=sharp, smooth, hd or original), maps the mouse to 320x200 coordinates. Build with `cd engine && cargo run --release -- [game_dir] [hd_dir]`. Milestone 3: full intro with story text, and the sign-in screen (player list, typing, buttons, `players.dat` in the original format, saved per user). Milestone 4 (in progress): warehouse rooms render from the area maps; the player walks, runs, turns, jumps and crouches, stops at walls, goes through side doors, falls through holes and floor gaps, rides vents and trampolines, takes the green pipe to the tube station and back, walks into puzzle doors and throws bananas; chimps ride around, use doors and holes, knock the player over and stop to eat bananas. All eight puzzle types play, with their sound effects (see Puzzles). Music and sounds play on the intro, sign-in, warehouse and tube station screens. The status bar shows the parts carried (scrolling, recycling by dragging a part to the can), the parts needed, bananas and score, with its sounds. The tube station builds the vehicle (conveyor, platform, paint, recycler, light, terminal). The ground and aircraft races run against Morty, with the board and its signs. The Technology Center shows the vehicles won and picks the building. The fifteenth race won leads to the ending movie. Esc opens the exit dialog. The menu bar (Help pages, File, Options) is up over the warehouse, the tube station and the puzzles. F11 or Alt+Enter toggles full screen, kept in `settings.txt`. Progress is saved to the player's record in `players.dat` (score, buildings, races, puzzles, and a level left by quitting, resumed when its building is chosen again). Paddles fling the player up a floor |
 
 ## Format notes (Gizmos & Gadgets, DOS)
 
@@ -530,6 +530,65 @@ footer "Press [Enter] to continue." (DS:0x2472, glyph 0x18), and play sound 0x10
 0x106d and 0x106e use it too. The game waits while it is up; Enter, Space, Esc or a click
 closes it.
 
+### Menu bar
+
+`40a4:0000` puts the bar up from the table at DS:0x4053 (state 5, `12e0:096a`, so over the
+warehouse rooms and the tube station; the puzzles' `38e2` put it up too) and takes it down
+with the empty table at DS:0x405a (state 8, the Technology Center and the races have
+none). The table is a count and a far pointer to 0x14-byte menus: title, title width
+0x36, item count, the items' text (a line feed between items), the handlers, the list's
+width and the title's x:
+
+| title | x | items (handler) |
+|---|---|---|
+| File | 0 | Start New Player (`4106:00d7`, S 0x106c), Return to Technology Center (`4106:014f`, S 0x106b), Save & Exit (`4106:00b2`, S 0x1064) |
+| Options | 0x36 | Sound & Music (`4106:011e`, S 0x1065), New Player Hints (`4106:00f8`, S 0x1066) |
+| Help | 0x6c | About the Game (S 0x105d), Moving Around (0x1060), Building Vehicles (0x105e), Finding Parts (0x105f), Solving Puzzles (0x1062), Challenge Races (0x1061), each `411d:0000` |
+
+- The bar is rows 0-8, black, with the titles from picture group 1 (title i, or i + 3
+  while its list is open). A title opens by a click on it (hot spot x, 0, 0x38, 9, id
+  0x13b + i), F1-F3 (the same codes) or Alt+H / Alt+F / Alt+O (`198d:01ca` maps 0x123,
+  0x121, 0x118 to them). `198d:0106` calls the bar's hook unless DS:0x54e is set.
+- The list (`40a4:056c`) is the message box laid out compact (flag 1: the text 4 pixels
+  down instead of 6, the frame two pixels higher) at the title's x and y 9, the text the
+  list's width wide and 10 x items - 10 + 6 high, with the footer "[Esc] to Go Back".
+  Items are 10 pixels apart from y 0xd; the chosen one's row (list x + 4, 0xc + 10 x i,
+  the box width - 10, 10) is exclusive-ored with 0xf (`1399:0146`).
+- While it is open the game waits (`40a4:020b`): Up / Down move round the items, Left /
+  Right and the other titles' keys and clicks go to the next list, the mouse over an item
+  chooses it, Enter or a click takes it, Esc or a click on the footer closes the list.
+  Clicks elsewhere do nothing.
+- A handler that returns non-zero opens its list again: a help resource left with
+  "Done", and the exit box left with Esc.
+- The confirmations use the Yes / No box; `3f56:0bb6` gives 1 for Yes, 0 for No, -1 for
+  Esc. Yes on "Save & Exit" saves and ends the program, wherever the bar is. Yes on
+  "Return To Technology Center" and "Start New Player" sets DS:0x130e to 1 or 2, which
+  `198d:0106` turns into event 0x17a2 or 0x17a3; only the room loop's key table
+  (`12e0:0619`) has them, so in the tube station and the puzzles the answer does nothing.
+  In the room loop they set DS:0x455a to 3 or 2 and go to state 16 (`12e0:012f`), which
+  saves the game (the level is kept for its building, as the text says) and goes on to the
+  Technology Center or the sign-in screen.
+- "Do want the sound effects and music on?" (I 1: Yes highlighted) sets DGROUP 0x7c to 0
+  for Yes and 1 for No (sound off), copied to DS:0x1ad4; Ctrl+S (0x13, `1cdd:05c8`) flips
+  both. 0x7c is DS:0x45cc in the player's record, so the setting is saved with the player
+  and taken up when the player signs in; a new player's record takes the one in use.
+  The engine keeps sound playing unheard while it is off.
+
+Help resources (`411d:0000`) are groups: I the page count, S the title, then per page an
+I picture count and, when there are pictures, an I of their x offsets, an I of their y
+offsets and the pictures; then one H text per page (carriage returns break lines, `0xff 3
+n 0xff` switches the colour). `3f56:092d` shows them one at a time, the box at 19,14 with
+the text 0x104 wide (and wrapped to that width) and 0x78 + 6 high, no footer:
+
+- One page: "Done" (DS:0x3dfe, key PgDn), right-aligned. The first of several: "See Next
+  Page" (DS:0x3e02), right-aligned. A middle one "Go Back a Page" and "See Next Page"
+  (DS:0x3e06), the last "Go Back a Page" and "Done" (DS:0x3e0e), both centred with the
+  second highlighted; PgUp and PgDn are their keys (DS:0x3e24, 0x3e28).
+- Pictures are drawn at the box's x + 4 and the text's y - 2, plus their offsets (0xdb,
+  2: right of the hand-broken lines).
+- Esc leaves the pages (and the menu closes); past the last page the Help list opens
+  again.
+
 ### Status bar
 
 Segment 1a04 draws the bar under the room (y 165-199, colour 0x16 with a two-pixel line of
@@ -574,8 +633,9 @@ recoloured to the row's colours, from the table at DS:0x131a: 0x10-0x12 (red) an
 The H-titled message boxes 0x1043-0x1055 ("New Player Hint", sound 0x1056 at priority
 0x32) are shown once for a player: `3060:013b` shows one unless its flag at DS:0x45a4 +
 2 x (id - 0x1043) is set, then sets it. The flags are part of the player's record, so they
-are saved with the game. A menu option (S 0x1066, "Do you want the New Player Hints off?",
-DS:0x52) turns them all off; the engine has no menu bar yet and keeps them on.
+are saved with the game. The Options menu's "New Player Hints" (S 0x1066, "Do you want the
+New Player Hints off?", `4106:00f8`) sets DGROUP 0x52, which is DS:0x45a2 in the player's
+record: while it is set no hint shows, but each one asked for still counts as shown.
 
 `3060:0037(id, ticks, flag)` puts a hint off: up to five wait in a list, and each frame of
 the room loop (`12e0:0619`) and the tube station loop (`2dee:0c89`) `3060:00bc` takes the

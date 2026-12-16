@@ -8,6 +8,10 @@
 //! 0xf) with a double black frame and a two-pixel grey (7) shadow; the title is underlined,
 //! the text wrapped to 280 pixels, the footer ("Esc to Go Back", DS:0x3e38) ruled off
 //! above, and the buttons (DS:0x3dea, keys DS:0x3e16) right-aligned at the bottom.
+//!
+//! The same routine draws the menu bar's lists (`40a4:056c`: placed under the menu's
+//! title, the compact frame, no title or buttons) and the help pages (`3f56:092d`: a fixed
+//! size at 19,14, with "See Next Page" / "Go Back a Page" / "Done" buttons and a picture).
 
 use macroquad::prelude::*;
 use tlc::{Palette, ResourceId};
@@ -26,6 +30,9 @@ const HINT_TITLE: u16 = 0x2462;
 const CONTINUE: u16 = 0x2472;
 const LABELS: u16 = 0x3dea;
 const KEYS: u16 = 0x3e16;
+/// Extended key codes (0x100 + scan code) in the key lists.
+const PAGE_UP: u16 = 0x149;
+const PAGE_DOWN: u16 = 0x151;
 const WHITE_INDEX: u8 = 0xf;
 const SHADOW: u8 = 7;
 const BLACK: u8 = 0;
@@ -41,16 +48,45 @@ pub struct Layout {
     pub footer: Option<(i32, i32)>,
     /// Per button: x, y, w, h.
     pub buttons: Vec<(i32, i32, i32, i32)>,
+    pub compact: bool,
 }
 
-/// `3f56:0000` for a box with right-aligned buttons. Widths are in pixels; `text_h` is the
-/// wrapped text's height.
+/// Where a box's buttons go (`3f56:0000`'s alignment word).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Align {
+    Centre,
+    Right,
+}
+
+/// What `3f56:0000` lays out. Widths are in pixels; `text_h` is the wrapped text's height.
+#[derive(Clone, Debug)]
+pub struct Spec<'a> {
+    pub title_w: Option<i32>,
+    pub text_w: i32,
+    pub text_h: i32,
+    pub footer_w: Option<i32>,
+    pub labels_w: &'a [i32],
+    pub align: Align,
+    /// The box's top-left corner; centred on the screen when None.
+    pub at: Option<(i32, i32)>,
+    /// Flag 1: two pixels less above the text and below it, the frame moved up with it.
+    pub compact: bool,
+}
+
+/// `3f56:0000` for a centred box with right-aligned buttons.
 pub fn layout(fh: i32, title_w: Option<i32>, text_w: i32, text_h: i32, footer_w: Option<i32>, labels_w: &[i32]) -> Layout {
+    layout_spec(fh, &Spec { title_w, text_w, text_h, footer_w, labels_w, align: Align::Right, at: None, compact: false })
+}
+
+/// `3f56:0000`.
+pub fn layout_spec(fh: i32, spec: &Spec) -> Layout {
+    let Spec { title_w, text_w, text_h, footer_w, labels_w, .. } = *spec;
+    let edge = if spec.compact { 4 } else { 6 };
     let mut w = text_w;
-    let mut h = text_h + 0x11;
-    let title_y = 6;
-    let mut text_y = 6;
-    let mut footer_y = text_h + 0xb;
+    let mut h = text_h + 0x11 - (6 - edge);
+    let title_y = edge;
+    let mut text_y = edge;
+    let mut footer_y = text_h + 0xb - (6 - edge);
     let mut buttons_y = footer_y;
     if let Some(tw) = title_w {
         w = w.max(tw);
@@ -75,13 +111,16 @@ pub fn layout(fh: i32, title_w: Option<i32>, text_w: i32, text_h: i32, footer_w:
         footer_y += fh + 10;
     }
     let box_w = w + 10;
-    let x = (320 - box_w) / 2;
-    let y = (200 - h) / 2;
+    let (x, y) = spec.at.unwrap_or(((320 - box_w) / 2, (200 - h) / 2));
     let inner = w + 8;
     let title = title_w.map(|tw| (x + (inner - tw) / 2, title_y + y));
     let text = (x + (inner - text_w) / 2, text_y + y);
     let footer = footer_w.map(|fw| (x + (inner - fw) / 2, footer_y + y));
-    let mut bx = (x + box_w - 6) - labels_w.len() as i32 * (bw + 10);
+    let row = labels_w.len() as i32 * (widest + 0x1e) + 10;
+    let mut bx = match spec.align {
+        Align::Centre => x + (inner - row) / 2 + 10,
+        Align::Right => (x + box_w - 6) - labels_w.len() as i32 * (bw + 10),
+    };
     let buttons = labels_w
         .iter()
         .map(|_| {
@@ -90,7 +129,7 @@ pub fn layout(fh: i32, title_w: Option<i32>, text_w: i32, text_h: i32, footer_w:
             b
         })
         .collect();
-    Layout { x, y, w: box_w, h, title, text, footer, buttons }
+    Layout { x, y, w: box_w, h, title, text, footer, buttons, compact: spec.compact }
 }
 
 /// What the player chose.
@@ -101,17 +140,28 @@ pub enum Answer {
     Cancel,
 }
 
+/// What the player did in a box with buttons.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Choice {
+    Button(usize),
+    /// Esc (-1 from `3f56:0655`).
+    Escape,
+}
+
 pub struct Dialog {
     title: Vec<u8>,
     /// Characters with their palette colour.
     lines: Vec<Vec<(u8, u8)>>,
     footer: Vec<u8>,
     labels: Vec<Vec<u8>>,
-    keys: Vec<u8>,
+    /// Per button: a character, or 0x100 + a scan code.
+    keys: Vec<u16>,
     selected: usize,
     layout: Layout,
     text: Text,
     fh: i32,
+    /// A rectangle drawn with its colours exclusive-ored with 0xf (`1399:0146`).
+    pub invert: Option<(i32, i32, i32, i32)>,
 }
 
 fn plain(line: &[(u8, u8)]) -> Vec<u8> {
@@ -152,8 +202,14 @@ fn wrap(font: &tlc::Font, para: &[(u8, u8)], width: i16) -> Vec<Vec<(u8, u8)>> {
     lines
 }
 
-fn ds_str(assets: &Assets, off: u16) -> Vec<u8> {
-    assets.exe.ds_bytes(off, 40).map(|b| b.iter().copied().take_while(|&c| c != 0).collect()).unwrap_or_default()
+pub(crate) fn ds_str(assets: &Assets, off: u16) -> Vec<u8> {
+    ds_text(assets, off, 40)
+}
+
+/// A string of up to `max` bytes at a data-segment offset.
+pub(crate) fn ds_text(assets: &Assets, off: u16, max: usize) -> Vec<u8> {
+    let b = (1..=max).rev().find_map(|n| assets.exe.ds_bytes(off, n));
+    b.map(|b| b.iter().copied().take_while(|&c| c != 0).collect()).unwrap_or_default()
 }
 
 impl Dialog {
@@ -172,7 +228,7 @@ impl Dialog {
         let labels: Vec<Vec<u8>> = (0..2u16)
             .map(|i| ds_str(assets, assets.exe.ds_word(LABELS + 4 * i).unwrap_or(0)))
             .collect();
-        let keys = (0..2u16).map(|i| assets.exe.ds_word(KEYS + 2 * i).unwrap_or(0) as u8).collect();
+        let keys = (0..2u16).map(|i| assets.exe.ds_word(KEYS + 2 * i).unwrap_or(0)).collect();
         let layout = layout(
             fh,
             (!title.is_empty()).then(|| font.width(&title) as i32),
@@ -181,7 +237,7 @@ impl Dialog {
             (!footer.is_empty()).then(|| font.width(&footer) as i32),
             &labels.iter().map(|l| font.width(l) as i32).collect::<Vec<_>>(),
         );
-        Some(Dialog { title, lines, footer, labels, keys, selected: if yes_first { 0 } else { 1 }, layout, text, fh })
+        Some(Dialog { title, lines, footer, labels, keys, selected: if yes_first { 0 } else { 1 }, layout, text, fh, invert: None })
     }
 
     /// A box without buttons: `title` (none when empty) over `body`, whose carriage
@@ -203,7 +259,68 @@ impl Dialog {
             (!footer.is_empty()).then(|| font.width(&footer) as i32),
             &[],
         );
-        Some(Dialog { title: title.to_vec(), lines, footer, labels: Vec::new(), keys: Vec::new(), selected: 0, layout, text, fh })
+        Some(Dialog { title: title.to_vec(), lines, footer, labels: Vec::new(), keys: Vec::new(), selected: 0, layout, text, fh, invert: None })
+    }
+
+    /// A menu's list (`40a4:056c`): the items one per line at `x`, 9, `text_w` wide and
+    /// 10 x items - 10 high (plus the 6 the layout adds), compact, with "Esc to Go Back".
+    pub fn menu_list(assets: &Assets, items: &[Vec<u8>], x: i32, text_w: i32) -> Option<Self> {
+        let text = Text::load(assets);
+        let font = text.fonts.get(FONT)?.clone();
+        let fh = font.line_height() as i32;
+        let lines: Vec<Vec<(u8, u8)>> = items.iter().map(|i| i.iter().map(|&c| (c, BLACK)).collect()).collect();
+        let footer = ds_str(assets, FOOTER);
+        let layout = layout_spec(
+            fh,
+            &Spec {
+                title_w: None,
+                text_w,
+                text_h: items.len() as i32 * 10 - 10 + 6,
+                footer_w: (!footer.is_empty()).then(|| font.width(&footer) as i32),
+                labels_w: &[],
+                align: Align::Centre,
+                at: Some((x, 9)),
+                compact: true,
+            },
+        );
+        Some(Dialog { title: Vec::new(), lines, footer, labels: Vec::new(), keys: Vec::new(), selected: 0, layout, text, fh, invert: None })
+    }
+
+    /// One help page (`3f56:092d`): `title` over `body` (carriage returns and colour codes
+    /// as in a notice) wrapped to 0x104 pixels in a box 0x104 x 0x78 at 19,14, with the
+    /// buttons whose labels start at DS:`labels` and keys at DS:`keys`.
+    pub fn page(assets: &Assets, title: &[u8], body: &[u8], buttons: PageButtons) -> Option<Self> {
+        const X: i32 = 0x13;
+        const Y: i32 = 0xe;
+        const TEXT_W: i16 = 0x104;
+        const TEXT_H: i32 = 0x78;
+        let text = Text::load(assets);
+        let font = text.fonts.get(FONT)?.clone();
+        let fh = font.line_height() as i32;
+        let lines: Vec<Vec<(u8, u8)>> =
+            inked(body).split(|&(c, _)| c == b'\r' || c == b'\n').flat_map(|p| wrap(&font, p, TEXT_W)).collect();
+        let n = buttons.count as u16;
+        let labels: Vec<Vec<u8>> =
+            (0..n).map(|i| ds_str(assets, assets.exe.ds_word(buttons.labels + 4 * i).unwrap_or(0))).collect();
+        let keys = (0..n).map(|i| assets.exe.ds_word(buttons.keys + 2 * i).unwrap_or(0)).collect();
+        let layout = layout_spec(
+            fh,
+            &Spec {
+                title_w: (!title.is_empty()).then(|| font.width(title) as i32),
+                text_w: TEXT_W as i32,
+                text_h: TEXT_H + 6,
+                footer_w: None,
+                labels_w: &labels.iter().map(|l| font.width(l) as i32).collect::<Vec<_>>(),
+                align: buttons.align,
+                at: Some((X, Y)),
+                compact: false,
+            },
+        );
+        Some(Dialog { title: title.to_vec(), lines, footer: Vec::new(), labels, keys, selected: buttons.selected, layout, text, fh, invert: None })
+    }
+
+    pub fn layout(&self) -> &Layout {
+        &self.layout
     }
 
     /// A new player hint: message resource `id` is a note for the designers and the text,
@@ -225,9 +342,28 @@ impl Dialog {
 
     /// `3f56:0655`'s keys and the mouse: Some once a button is chosen or Esc pressed.
     pub fn update(&mut self, scr: &Screen) -> Option<Answer> {
-        let answer = |i: usize| if i == 0 { Answer::Yes } else { Answer::No };
+        self.choose(scr).map(|c| match c {
+            Choice::Button(0) => Answer::Yes,
+            Choice::Button(_) => Answer::No,
+            Choice::Escape => Answer::Cancel,
+        })
+    }
+
+    /// `3f56:0655`: the button chosen, or Esc.
+    pub fn choose(&mut self, scr: &Screen) -> Option<Choice> {
+        let answer = Choice::Button;
         if is_key_pressed(KeyCode::Escape) {
-            return Some(Answer::Cancel);
+            return Some(Choice::Escape);
+        }
+        for (i, &k) in self.keys.iter().enumerate() {
+            let code = match k {
+                PAGE_UP => Some(KeyCode::PageUp),
+                PAGE_DOWN => Some(KeyCode::PageDown),
+                _ => None,
+            };
+            if code.is_some_and(is_key_pressed) {
+                return Some(answer(i));
+            }
         }
         if is_key_pressed(KeyCode::Left) {
             self.selected = self.selected.saturating_sub(1);
@@ -239,7 +375,7 @@ impl Dialog {
             return Some(answer(self.selected));
         }
         while let Some(c) = get_char_pressed() {
-            if let Some(i) = self.keys.iter().position(|&k| k == c.to_ascii_lowercase() as u8) {
+            if let Some(i) = self.keys.iter().position(|&k| k == c.to_ascii_lowercase() as u16) {
                 return Some(answer(i));
             }
         }
@@ -275,10 +411,12 @@ impl Dialog {
         };
         let l = &self.layout;
         let (white, black, grey) = (color(WHITE_INDEX), color(BLACK), color(SHADOW));
+        // 3f56:0389; flag 1 moves the frame up two pixels and makes it two taller
+        let up = if l.compact { 2 } else { 0 };
         fill(l.x, l.y, l.w, l.h, white);
-        frame(l.x + 3, l.y + 3, l.w - 8, l.h - 8, black);
-        frame(l.x + 2, l.y + 2, l.w - 6, l.h - 6, black);
-        fill(l.x + l.w - 4, l.y + 4, 2, l.h - 6, grey);
+        frame(l.x + 3, l.y + 3 - up, l.w - 8, l.h - 8 + up, black);
+        frame(l.x + 2, l.y + 2 - up, l.w - 6, l.h - 6 + up, black);
+        fill(l.x + l.w - 4, l.y + 4 - up, 2, l.h - 6 + up, grey);
         fill(l.x + 4, l.y + l.h - 4, l.w - 6, 2, grey);
         let (rx, rw) = (l.x + 4, l.w - 10);
         if let Some((tx, ty)) = l.title {
@@ -286,11 +424,16 @@ impl Dialog {
             fill(rx, ty + self.fh + 1, rw, 1, black);
         }
         let (tx, ty) = l.text;
+        if let Some((x, y, w, h)) = self.invert {
+            fill(x, y, w, h, color(WHITE_INDEX ^ 0xf));
+        }
         for (i, line) in self.lines.iter().enumerate() {
-            let y = (ty + i as i32 * self.fh) as f32;
+            let y = ty + i as i32 * self.fh;
+            let flip = self.invert.is_some_and(|(_, iy, _, ih)| y >= iy && y < iy + ih);
             let mut x = tx as f32;
             for run in line.chunk_by(|a, b| a.1 == b.1) {
-                x += self.text.draw_line(scr, hd, FONT, x, y, &plain(run), color(run[0].1), None);
+                let ink = if flip { run[0].1 ^ 0xf } else { run[0].1 };
+                x += self.text.draw_line(scr, hd, FONT, x, y as f32, &plain(run), color(ink), None);
             }
         }
         if let Some((fx, fy)) = l.footer {
@@ -325,9 +468,51 @@ impl Dialog {
     }
 }
 
+/// The buttons of a help page (`3f56:092d`).
+#[derive(Clone, Copy, Debug)]
+pub struct PageButtons {
+    pub count: usize,
+    pub labels: u16,
+    pub keys: u16,
+    pub selected: usize,
+    pub align: Align,
+}
+
+impl PageButtons {
+    /// Page `page` of `pages`: one page has "Done"; the first of several "See Next Page"
+    /// (both on the right); a middle one "Go Back a Page" and "See Next Page", the last
+    /// "Go Back a Page" and "Done" (centred, the second chosen).
+    pub fn of(page: usize, pages: usize) -> Self {
+        let (count, labels, keys, selected, align) = match (page, pages) {
+            (_, 1) => (1, 0x3dfe, 0x3e20, 0, Align::Right),
+            (0, _) => (1, 0x3e02, 0x3e22, 0, Align::Right),
+            (p, n) if p + 1 < n => (2, 0x3e06, 0x3e24, 1, Align::Centre),
+            _ => (2, 0x3e0e, 0x3e28, 1, Align::Centre),
+        };
+        PageButtons { count, labels, keys, selected, align }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn menu_list_sits_under_its_title() {
+        let l = layout_spec(10, &Spec { title_w: None, text_w: 0xa4, text_h: 6 * 10 - 4, footer_w: Some(60), labels_w: &[], align: Align::Centre, at: Some((0x6c, 9)), compact: true });
+        assert_eq!((l.x, l.y), (0x6c, 9));
+        // the first item at 0xd, where 40a4:00ee puts its hot spot
+        assert_eq!(l.text.1, 0xd);
+        assert_eq!(l.w, 0xa4 + 0xc + 10);
+    }
+
+    #[test]
+    fn centred_buttons() {
+        let l = layout_spec(10, &Spec { title_w: Some(40), text_w: 0x104, text_h: 0x7e, footer_w: None, labels_w: &[50, 60], align: Align::Centre, at: Some((0x13, 0xe)), compact: false });
+        let row = 2 * (60 + 0x1e) + 10;
+        assert_eq!(l.buttons[0].0, 0x13 + (l.w - 2 - row) / 2 + 10);
+        assert_eq!(l.buttons[1].0, l.buttons[0].0 + l.buttons[0].2 + 10);
+    }
 
     #[test]
     fn exit_box_is_centred_with_buttons_on_the_right() {

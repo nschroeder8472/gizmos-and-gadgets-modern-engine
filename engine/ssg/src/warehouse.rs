@@ -204,6 +204,8 @@ pub struct Warehouse {
     status: StatusBar,
     /// New player hints already shown (DS:0x45a4, kept with the player).
     pub hints_shown: Vec<u16>,
+    /// DS:0x52: the Options menu's "New Player Hints" off.
+    pub hints_off: bool,
     vehicle: VehicleInfo,
     /// Needed parts on the vehicle (DS:0x4584).
     parts_on_vehicle: u32,
@@ -424,6 +426,7 @@ impl Warehouse {
             score: 0,
             status: StatusBar::new(assets, 0),
             hints_shown: Vec::new(),
+            hints_off: false,
             vehicle: VehicleInfo::default(),
             parts_on_vehicle: 0,
             paint: None,
@@ -656,12 +659,16 @@ impl Warehouse {
         self.show_hint(id);
     }
 
+    /// `3060:013b`: shown unless hints are off or it was shown before; either way it
+    /// counts as shown from then on.
     fn show_hint(&mut self, id: u16) {
         if self.hints_shown.contains(&id) {
             return;
         }
         self.hints_shown.push(id);
-        self.messages.push(Message::Hint(id));
+        if !self.hints_off {
+            self.messages.push(Message::Hint(id));
+        }
     }
 
     /// The first puzzle's hint (0x1052), which every puzzle module asks for as it opens:
@@ -672,7 +679,7 @@ impl Warehouse {
             return false;
         }
         self.hints_shown.push(FIRST_PUZZLE);
-        true
+        !self.hints_off
     }
 
     /// `3060:0037`: a hint shown `ticks` ticks later unless `cond` holds then; one not
@@ -924,6 +931,7 @@ impl Warehouse {
             }
             fresh.player_name = std::mem::take(&mut self.player_name);
             fresh.hints_shown = std::mem::take(&mut self.hints_shown);
+            fresh.hints_off = self.hints_off;
             // DS:0x458a and 0x458c last through a building (12e0:0619 clears 0x458a at
             // its first level)
             if self.level / 5 == fresh.level / 5 && !fresh.level.is_multiple_of(5) {
@@ -1019,6 +1027,18 @@ impl Warehouse {
             e.y_set = false;
             self.chimps.push(Chimp { e, room, pending: None, target: None, door_timer: -1, wall: 0, found: None, using: None, last_vent: None });
         }
+    }
+
+    /// The menu bar is up (`12e0:096a` to `12e0:09aa`): in the warehouse and the tube
+    /// station, not the Technology Center or a race.
+    pub fn has_menu_bar(&self) -> bool {
+        !self.in_tech() && !self.in_race() && self.area.is_some()
+    }
+
+    /// In the room loop (`12e0:0619`), the only screen that acts on "Return to Technology
+    /// Center" and "Start New Player" (its key table has events 0x17a2 and 0x17a3).
+    pub fn in_room_loop(&self) -> bool {
+        self.has_menu_bar() && !self.in_tube_station()
     }
 
     pub fn in_tube_station(&self) -> bool {
@@ -1487,6 +1507,8 @@ impl Warehouse {
             best: self.best,
             puzzles,
             hints: std::array::from_fn(|i| self.hints_shown.contains(&(crate::save::FIRST_HINT + i as u16))),
+            hints_off: self.hints_off,
+            sound_off: crate::sound::muted(),
             races_won: self.races_won,
             area_colors: self.area_colors,
             levels: self.levels.clone(),
@@ -1500,6 +1522,9 @@ impl Warehouse {
         self.best = g.best;
         self.races_won = g.races_won;
         self.hints_shown = (0..crate::save::HINT_COUNT as u16).filter(|&i| g.hints[i as usize]).map(|i| crate::save::FIRST_HINT + i).collect();
+        self.hints_off = g.hints_off;
+        // 2b5a:0198 copies DGROUP 0x7c to DS:0x1ad4: the player's sound setting
+        crate::sound::set_muted(g.sound_off);
         self.area_colors = g.area_colors;
         self.levels = g.levels.clone();
         self.chosen = g.building >= 0;

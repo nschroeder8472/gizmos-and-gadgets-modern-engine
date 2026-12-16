@@ -43,7 +43,12 @@ Keys
 ----
 Arrows walk, Shift runs, Space jumps, Up enters doors, Down picks up, Ctrl throws a
 banana. H changes the picture mode; [ and ] change the softness. Esc opens the exit
-dialog.
+dialog. F11 or Alt+Enter switches between a window and the full screen; the choice is
+remembered.
+
+The menu bar at the top of the warehouse, the tube station and the puzzles works as in
+the original: click a title, or press F1 (Help), F2 (File) or F3 (Options), or Alt+H,
+Alt+F or Alt+O. Ctrl+S turns the sound on and off.
 
 macOS
 -----

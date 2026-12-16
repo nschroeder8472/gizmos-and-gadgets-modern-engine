@@ -12,7 +12,10 @@
 //!             chosen before, or one found nearby; else the player is asked for it)
 //!   hd_dir    folder of upscaled PNGs (optional)
 //! keys: Enter/click = next intro page, Space/Esc = skip intro, Left/Right = scene, I = replay intro,
-//!       H = next picture mode, [ ] = sharp mode's softness (both shown for 2 s), Esc = quit
+//!       H = next picture mode, [ ] = sharp mode's softness (both shown for 2 s), Esc = quit,
+//!       F11 or Alt+Enter = full screen (kept in settings.txt);
+//!       in the warehouse, the tube station and the puzzles the original's menu bar:
+//!       F1/Alt+H Help, F2/Alt+F File, F3/Alt+O Options, or a click on a title
 //! The help line across the top is drawn in debug builds only, or with SSG_HUD=1.
 //!
 //! Testing hooks: SSG_SHOT=<prefix> saves every viewer scene and exits;
@@ -27,6 +30,9 @@
 //! SSG_TRACE_CHIMPS=1 prints every chimp state change with the chimp's number and room;
 //! SSG_TECH="b0,b1,b2" (with SSG_SHOT_WALK) opens the Technology Center with those best levels won;
 //! SSG_EXIT (with SSG_SHOT_WALK) opens the exit dialog after 30 frames;
+//! SSG_MENU="m,i:c,c,..." (with SSG_SHOT_WALK) opens menu m (0 Help, 1 File, 2 Options) at
+//! item i after 60 frames, takes the item 30 frames later, then every 30 frames answers the
+//! box it opened with button c (0, 1, ...) or e for Esc;
 //! SSG_SUSPEND=<frame> (with SSG_SHOT_WALK) quits the level through a saved record at that frame and resumes it;
 //! SSG_SHOT_ROOMS=<prefix> saves every warehouse room of every level and exits;
 //! SSG_PALETTE_LOG=<file.json> records every (picture, palette) pair drawn, written on exit;
@@ -51,6 +57,7 @@ mod gear;
 mod intro;
 mod jigsaw;
 mod magnet;
+mod menu;
 mod player;
 mod player_table;
 mod present;
@@ -133,6 +140,9 @@ fn window_conf() -> Conf {
         window_height: 800,
         high_dpi: true,
         window_resizable: true,
+        // captures always run in a window
+        fullscreen: !std::env::vars().any(|(k, _)| k.starts_with("SSG_SHOT"))
+            && settings::Settings::load(&players::save_dir()).fullscreen,
         ..Default::default()
     }
 }
@@ -174,7 +184,8 @@ async fn main() {
     let softness = std::env::var("SSG_SOFTNESS").ok().and_then(|v| v.parse().ok()).unwrap_or(saved.softness);
     let mut present = present::Presenter::new(start_mode, softness);
     // only a key press writes the file, so a run with SSG_SCALE does not change it
-    let mut saved = settings::Settings { picture: present.mode, softness: present.softness };
+    let mut fullscreen = !capture && saved.fullscreen;
+    let mut saved = settings::Settings { picture: present.mode, softness: present.softness, fullscreen };
     assets.use_hd = present.mode == present::Mode::Hd;
 
     if let Ok(dir) = std::env::var("SSG_SOUND_WAV") {
@@ -202,6 +213,9 @@ async fn main() {
     // a message box over the warehouse screens, with its sound and the frames it has been up
     let mut notice: Option<(dialog::Dialog, sound::Group, u32)> = None;
     let exit_shot = std::env::var_os("SSG_EXIT").is_some();
+    // the menu bar (40a4) and the boxes its items open
+    let mut menus = menu::Menus::load(&assets);
+    let menu_script = std::env::var("SSG_MENU").ok().and_then(|v| MenuScript::parse(&v));
     let suspend_at: Option<u32> = std::env::var("SSG_SUSPEND").ok().and_then(|v| v.parse().ok());
     if rooms_shot.is_some() {
         intro = None;
@@ -273,7 +287,13 @@ async fn main() {
     let mut scene = 0usize;
     loop {
         sound::update(get_frame_time() as f64);
-        if is_key_pressed(KeyCode::H) {
+        let alt = is_key_down(KeyCode::LeftAlt) || is_key_down(KeyCode::RightAlt);
+        if is_key_pressed(KeyCode::F11) || (alt && is_key_pressed(KeyCode::Enter)) {
+            fullscreen = !fullscreen;
+            set_fullscreen(fullscreen);
+        }
+        // Alt+H is the Help menu
+        if is_key_pressed(KeyCode::H) && !alt {
             present.mode = present.mode.next(assets.has_hd());
             assets.use_hd = present.mode == present::Mode::Hd;
             present.show_mode();
@@ -286,7 +306,7 @@ async fn main() {
             present.soften(0.1);
             present.show_mode();
         }
-        let now = settings::Settings { picture: present.mode, softness: present.softness };
+        let now = settings::Settings { picture: present.mode, softness: present.softness, fullscreen };
         if now != saved && !capture {
             if let Err(e) = now.save(&players::save_dir()) {
                 eprintln!("settings.txt: {e}");
@@ -374,6 +394,31 @@ async fn main() {
         }
 
         if let Some((pz, door)) = puzzle.as_mut() {
+            // 38e2 puts the menu bar up over the puzzle; Save & Exit works here too
+            let was_busy = menus.busy();
+            match menus.update(&assets, &scr, puzzle_notice.is_none()) {
+                Some(menu::Command::Exit) => {
+                    if let Some(wh) = warehouse.as_mut() {
+                        wh.suspend();
+                        save_progress(wh, &book);
+                    }
+                    break;
+                }
+                Some(c) => {
+                    if let Some(wh) = warehouse.as_mut() {
+                        menu_setting(wh, c);
+                    }
+                }
+                None => {}
+            }
+            let menu_busy = was_busy || menus.busy();
+            if menu_busy {
+                pz.draw(&mut assets, &scr);
+                { let pal = assets.base_palette.clone(); menus.draw(&mut assets, &scr, &pal); }
+                present.finish();
+                next_frame().await;
+                continue;
+            }
             if walk_shot.is_some() {
                 // a walk capture solves the puzzle and goes through the door
                 pz.solve_and_go_through(&mut assets);
@@ -383,6 +428,7 @@ async fn main() {
                 pz.update(&mut assets, &scr, get_frame_time().min(0.1) as f64);
             }
             pz.draw(&mut assets, &scr);
+            { let pal = assets.base_palette.clone(); menus.draw(&mut assets, &scr, &pal); }
             if let Some((d, _)) = puzzle_notice.as_mut() {
                 // 3060:013b is modal: the puzzle waits under it
                 d.draw(&scr, &assets.base_palette, assets.use_hd);
@@ -459,6 +505,9 @@ async fn main() {
             }
             if let Some((d, _, shown)) = notice.as_mut() {
                 wh.draw(&mut assets, &scr);
+                if wh.has_menu_bar() {
+                    menus.draw(&mut assets, &scr, &wh.screen_palette());
+                }
                 d.draw(&scr, &wh.screen_palette(), assets.use_hd);
                 *shown += 1;
                 // captures close it after a second
@@ -482,6 +531,9 @@ async fn main() {
             }
             if let Some(d) = exit_dialog.as_mut() {
                 wh.draw(&mut assets, &scr);
+                if wh.has_menu_bar() {
+                    menus.draw(&mut assets, &scr, &wh.screen_palette());
+                }
                 d.draw(&scr, &wh.screen_palette(), assets.use_hd);
                 let answer = match walk_script.as_deref().and_then(|s| script_click(s, frame)) {
                     Some(at) => d.click(at).map(|i| if i == 0 { dialog::Answer::Yes } else { dialog::Answer::No }),
@@ -510,6 +562,53 @@ async fn main() {
                 present.finish();
                 next_frame().await;
                 continue;
+            }
+            if wh.has_menu_bar() {
+                let was_busy = menus.busy();
+                let mut command = menus.update(&assets, &scr, true);
+                if let (Some(ms), Some(_)) = (&menu_script, &walk_shot) {
+                    command = command.or(ms.step(&mut menus, &assets, frame));
+                }
+                match command {
+                    Some(menu::Command::Exit) => {
+                        wh.suspend();
+                        save_progress(wh, &book);
+                        break;
+                    }
+                    // state 16 (12e0:012f): the game saved, then the Technology Center
+                    Some(menu::Command::TechCenter) if wh.in_room_loop() => {
+                        wh.suspend();
+                        save_progress(wh, &book);
+                        wh.open_tech(&mut assets);
+                    }
+                    // state 16, then the sign-in screen
+                    Some(menu::Command::NewPlayer) if wh.in_room_loop() => {
+                        wh.suspend();
+                        wh.sign_out = true;
+                    }
+                    Some(c) => menu_setting(wh, c),
+                    None => {}
+                }
+                if (was_busy || menus.busy()) && !wh.sign_out {
+                    // 40a4:020b: the game waits while a list or a box is open
+                    wh.draw(&mut assets, &scr);
+                    if wh.has_menu_bar() {
+                        menus.draw(&mut assets, &scr, &wh.screen_palette());
+                    }
+                    if let Some(prefix) = &walk_shot {
+                        frame += 1;
+                        if frame % 6 == 0 {
+                            present.finish();
+                            get_screen_data().export_png(&format!("{prefix}_{:04}.png", frame / 6));
+                        }
+                        if frame >= walk_frames(walk_script.as_deref().unwrap_or("")).max(menu_script.as_ref().map_or(0, |m| m.end())) {
+                            break;
+                        }
+                    }
+                    present.finish();
+                    next_frame().await;
+                    continue;
+                }
             }
             let request = wh.puzzle_request.take().map(Some).or_else(|| is_key_pressed(KeyCode::P).then_some(None));
             if let Some(door) = request {
@@ -558,7 +657,7 @@ async fn main() {
                     down: is_key_down(KeyCode::Down),
                     run: is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift),
                     jump: is_key_down(KeyCode::Space),
-                    throw: is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl) || is_key_down(KeyCode::Enter),
+                    throw: is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl) || (is_key_down(KeyCode::Enter) && !alt),
                 }
             };
             let dt = if walk_script.is_some() { warehouse_step() } else { get_frame_time().min(0.1) as f64 };
@@ -568,6 +667,9 @@ async fn main() {
             }
             wh.update(&mut assets, keys, dt);
             wh.draw(&mut assets, &scr);
+            if wh.has_menu_bar() {
+                menus.draw(&mut assets, &scr, &wh.screen_palette());
+            }
             let who = player.as_deref().map(|p| format!("{p}  ")).unwrap_or_default();
             let at = wh.player.as_ref().map(|p| format!(" x {} y {} state {}", p.x, p.y, p.state)).unwrap_or_default();
             let hud = format!("{who}building {} level {} room {}/{}  {}{at}  {mode}   arrows walk, Shift run, Space jump, Ctrl throw, Down pick up, Up door, P puzzle, PgUp/PgDn room, Home/End level, V viewer, Esc quit", wh.level / 5 + 1, wh.level % 5 + 1, wh.room, wh.room_count(), wh.status());
@@ -610,6 +712,10 @@ async fn main() {
             if is_key_pressed(KeyCode::Escape) {
                 // 0x1b in each screen's key table: 0x421, 4106:00b2
                 wh.exit_request = true;
+            }
+            // 198d:01c2: Ctrl+S turns the sound on and off
+            if (is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl)) && is_key_pressed(KeyCode::S) {
+                sound::set_muted(!sound::muted());
             }
             if is_key_pressed(KeyCode::V) {
                 warehouse = None;
@@ -667,6 +773,57 @@ async fn main() {
         if let Err(e) = assets.write_palette_log(&p) {
             eprintln!("palette log {}: {e}", p.display());
         }
+    }
+}
+
+/// The Options menu's settings (`4106:00f8`, `4106:011e`); the other commands only act
+/// where the caller handles them.
+fn menu_setting(wh: &mut Warehouse, c: menu::Command) {
+    match c {
+        menu::Command::Sound(on) => sound::set_muted(!on),
+        menu::Command::HintsOff(off) => wh.hints_off = off,
+        _ => {}
+    }
+}
+
+/// SSG_MENU: a menu, an item and the buttons for the boxes it opens.
+struct MenuScript {
+    menu: usize,
+    item: usize,
+    answers: Vec<dialog::Choice>,
+}
+
+impl MenuScript {
+    const OPEN: u32 = 60;
+    const STEP: u32 = 30;
+
+    fn parse(v: &str) -> Option<Self> {
+        let (head, tail) = v.split_once(':').unwrap_or((v, ""));
+        let (m, i) = head.split_once(',')?;
+        let answers = tail
+            .split(',')
+            .filter(|s| !s.is_empty())
+            .map(|s| if s == "e" { Some(dialog::Choice::Escape) } else { s.parse().ok().map(dialog::Choice::Button) })
+            .collect::<Option<Vec<_>>>()?;
+        Some(MenuScript { menu: m.parse().ok()?, item: i.parse().ok()?, answers })
+    }
+
+    /// The frame after the last step.
+    fn end(&self) -> u32 {
+        Self::OPEN + Self::STEP * (self.answers.len() as u32 + 2)
+    }
+
+    fn step(&self, menus: &mut menu::Menus, assets: &Assets, frame: u32) -> Option<menu::Command> {
+        let k = frame.checked_sub(Self::OPEN)?;
+        if k == 0 {
+            menus.open(assets, self.menu, self.item);
+        } else if k == Self::STEP {
+            return menus.script_take(assets);
+        } else if k % Self::STEP == 0 {
+            let a = *self.answers.get((k / Self::STEP - 2) as usize)?;
+            return menus.script_choose(assets, a);
+        }
+        None
     }
 }
 

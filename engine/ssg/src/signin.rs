@@ -201,6 +201,7 @@ impl SignIn {
             p.state = 0;
             p.level = 0;
             let (record, mut d) = (p.record, fresh_record(p.record));
+            crate::save::set_sound_off(&mut d, crate::sound::muted());
             d[..p.name.len().min(MAX_NAME)].copy_from_slice(&p.name.as_bytes()[..p.name.len().min(MAX_NAME)]);
             self.roster.set_record(record, &d);
         }
